@@ -1,3 +1,33 @@
+## v3.10.2（2026-11-29）
+**主题：fork profile scope/engines 彻底归一化、浏览器同一 app 窗口多页并行与无 pagefile 5 页上限**
+
+### 新增
+- 新增 `src/lib/profile-compat.mjs`：按实际核心解析 `@deepseek-ai` / `@twinsearth` scope，解析安装态 DSH 版本，保守判断 `engines.dsh`（exact、`>= <`、`^`、`~`、`||`、hyphen range，未知语法 fail-closed）。
+- `applyForkProfileCompatibility()` 接入每次 spawn：新生成、重放、恢复、stock、accelerated、cleanTemplate 均在启动前归一化 profile `bundles` 与 `cordis.patch.yml` 的 `name:` 行；未安装包标记 `bundle-not-installed`、engines 不兼容标记 `engines-incompatible` 并丢弃。
+- 干净模板、welcome notice、headless directory-picker overlay 全部参数化 scope，不再硬编码 `@deepseek-ai/*`；`buildTemplatePackageJson({coreScope})`、`buildWelcomeNoticePatch(scope)`、`buildHeadlessPickerOverlay({hostScope,clientScope})`。
+- 实验性 surface 只补实际安装的官方实验 bundle 与 node-compat；accelerated 缺包丢弃，stock app.asar 无 manifest 时信任 canonical `@deepseek-ai`。
+- `browserSingleAppWindow` 默认 `true → false`：同一 app 窗口允许多页面并行，每页 renderer 常驻。
+- 新增 `BROWSER_NO_PAGEFILE_MAX_PAGES=5` 与 `resolveBrowserPageLimit()`：单 app 模式 1 页；有 pagefile 不主动关闭额外页面；无 pagefile 最多 5 页。
+- 修复 `launchTaskBrowser` 中 `pagefileMissing` 未定义导致的 `ReferenceError`；启动与 watchdog 共用 `pageLimit`。
+- fork 启动等待从 60s 提升到 120s：重载或实验 bundle 较多时，分身可能仍在初始化但 60s 内未输出 URL，旧超时会误杀并向上返回 `spawn-failed`。超时/异常退出同时写 `run/fork-startup.log`（token 脱敏），保留启动现场。
+
+### 门禁（发布前必填，来自 dist/preflight.json）
+- tests: 1600 pass / 0 fail / 13 skip
+- e2e: 125/125
+- routes: 129（allowlist） / plugins: 16
+- preflight: GREEN
+
+### 边界（本版明确不做的事）
+- im2a `3.3.3` / w2m `3.5.6` 的旧 `engines.dsh` 与 3.5.0 不兼容，本版将其从 bundles 丢弃（依赖和安装保留），不再用 exact-version 豁免强行激活；需插件方发布兼容版本。
+- 无 pagefile 5 页上限只有纯函数与单元测试覆盖，未在真实无 pagefile 环境跑多页；本机有 pagefile，实际不主动关闭额外页面。
+- 桌面 profile 由 Electron 管理，`browserSingleAppWindow=false` 需重启 Fang/DSH 后加载，CLI 无法 `--dump-config` 验证。
+- 不改变 npm 包名、安装入口、DSH 插件契约或公开 API。
+
+### 回滚锚点
+- 升级前快照/上一代目录：active-v3.10.2-pre（母体）；merged-v3.10.2-pre（原身）；plugin-snapshot-<ts>（插件层）；
+- 浏览器策略回退：`fang-orchestrator.config.browserSingleAppWindow` 改回 `true` 或删除该行。
+- profile 归一化回退：恢复 profile 备份的 `package.json` / `cordis.patch.yml`；已丢弃的第三方 bundle 需确认 engines 兼容后重新安装并加入。
+
 ## v3.10.1（2026-11-29）
 **主题：客户端分阶段加载、浏览器每页独立 renderer 与页关闭回收、Job 内存阈值调整**
 

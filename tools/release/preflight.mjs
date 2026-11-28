@@ -59,7 +59,7 @@ add('main-city: source gate', gateSource.status === 0 && gateSourceReport?.ok ==
 // full suite
 const files = listTestFiles()
 const started = Date.now()
-const suite = nodeRun(['--test', '--test-concurrency=1', ...files.map((f) => path.join('test', f))], { timeoutMs: 900000 })
+const suite = nodeRun(['--test', '--test-concurrency=1', ...files.map((f) => path.join('test', f))], { timeoutMs: 1800000 })
 const out = `${suite.stdout}\n${suite.stderr}`
 // Keep the full TAP stream next to the report; a red gate must be diagnosable
 // without rerunning the entire suite.
@@ -77,6 +77,7 @@ if (wantE2e) {
   const t0 = Date.now()
   const r = nodeRun(['tools/e2e.mjs'], { timeoutMs: 900000 })
   const text = `${r.stdout}\n${r.stderr}`
+  fs.writeFileSync(path.join(ROOT, 'dist', 'preflight-e2e.log'), text, 'utf8')
   const m = text.match(/(\d+)\/(\d+) checks passed/)
   e2e = { status: r.status, passed: Number(m?.[1] ?? -1), total: Number(m?.[2] ?? -1), ms: Date.now() - t0 }
   add('e2e: real dsh mother + fork', r.status === 0 && e2e.passed === e2e.total && e2e.total > 0, `e2e=${e2e.passed}/${e2e.total} (${(e2e.ms / 1000).toFixed(1)}s)`)

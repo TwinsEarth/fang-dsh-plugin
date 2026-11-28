@@ -24,6 +24,22 @@ const CHROME_CANDIDATES = [
 /** 0xE0000008 is the Windows/Chromium OOM-family exit code observed in EB-21. */
 export const BROWSER_OOM_EXIT_CODE = 0xE0000008
 
+/** 无 pagefile 时仍允许的并行页面数；超过即由 CDP watchdog 关闭多余标签。 */
+export const BROWSER_NO_PAGEFILE_MAX_PAGES = 5
+
+/**
+ * Resolve the CDP page cap for one managed browser.
+ * - singleAppWindow=true: always 1 (legacy single-page policy).
+ * - singleAppWindow=false + pagefile present: no proactive cap.
+ * - singleAppWindow=false + pagefile missing: cap at 5 pages.
+ * Pure so both launch and watchdog use exactly the same policy.
+ */
+export function resolveBrowserPageLimit({ singleAppWindow = true, pagefileMissing = false, hasPageFile = true } = {}) {
+  if (singleAppWindow !== false) return 1
+  if (pagefileMissing === true || hasPageFile === false) return BROWSER_NO_PAGEFILE_MAX_PAGES
+  return Number.MAX_SAFE_INTEGER
+}
+
 /** C5: only two safe lowering tiers; Idle is opt-in because it can starve UI. */
 export const PROCESS_PRIORITY_CLASSES = Object.freeze({
   belowNormal: 'BelowNormal',

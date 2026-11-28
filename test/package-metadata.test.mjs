@@ -22,6 +22,11 @@ test('v3.9.10: maxForks defaults to 5, hard limit 100', () => {
   assert.equal(DEFAULT_MAX_FORKS, 5)
 })
 
+test('browserSingleAppWindow defaults to false for multi-page parallel renderers', () => {
+  assert.equal(Config({}).browserSingleAppWindow, false)
+  assert.equal(Config({ browserSingleAppWindow: true }).browserSingleAppWindow, true)
+})
+
 test('cordis patch keeps the 5-fork default capacity', () => {
   assert.equal((patch.match(/^\s*maxForks: 5\s*$/gm) || []).length, 2)
   assert.equal((patch.match(/^\s*maxOpenForkBrowsers: 5\s*$/gm) || []).length, 1)

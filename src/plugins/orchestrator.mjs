@@ -38,7 +38,7 @@ import { evaluateHostHeap, evaluateSessionFootprint, resolveHostHeapLimits } fro
 import { cleanupBrowserCaches, scanDiskHygiene } from '../lib/disk-hygiene.mjs'
 import { cleanupWatchdogFiles, pruneHostCrashHistory } from '../lib/host-housekeeping.mjs'
 import { appendBrowserMetricHistory } from '../lib/browser-metrics.mjs'
-import { enforceSinglePageTarget } from '../lib/browser-guard.mjs'
+import { enforceSinglePageTarget, resolveBrowserPageLimit } from '../lib/browser-guard.mjs'
 import { evaluateForkHealth, forkHealthPathForPrefix, inspectForkSessionHealth, probeForkHealth } from '../lib/fork-health.mjs'
 import {
   ACTIVE_FORK_EDITION, DEFAULT_MAX_FORK_WEBS, DEFAULT_MAX_FORKS, FORK_WEB_QUOTAS,
@@ -465,8 +465,8 @@ export const Config = z.object({
     .description('只关闭确认空闲的 fork 页面；无法确认活跃状态时不自动关'),
   pauseHiddenTab: z.boolean().default(false)
     .description('实验开关：页面隐藏时用 CDP Page.setWebLifecycleState=frozen 暂停渲染；默认关闭，真机验证恢复可见可 active 后再考虑默认开启'),
-  browserSingleAppWindow: z.boolean().default(true)
-    .description('一个 fork profile 只保留一个 app page；启动后和看门狗周期用 CDP 关闭多余标签'),
+  browserSingleAppWindow: z.boolean().default(false)
+    .description('是否只保留一个 fork app page；默认 false，允许多页面并行且每页 renderer 常驻；无 pagefile 时最多 5 页'),
   orphanSweepMinutes: z.number().min(0).max(1440).default(5)
     .description('孤儿 fork 进程清理间隔（分钟；0=仅启动时）'),
   watchdogHostStuckMs: z.number().min(15000).max(600000).default(60000)
@@ -2129,15 +2129,21 @@ export function apply(ctx, config) {
     persist()
     scheduleBrowserProcessIdentity(task)
     audit('fork-browser-opened', { taskId: task.taskId, pid: launched.pid, port: launched.port })
-    if (cfg.browserSingleAppWindow !== false || pagefileMissing === true) {
-      try {
-        const single = await enforceSinglePageTarget(launched.port, { maxPages: 1 })
-        browserHandle.singlePage = { at: nowMs(), ...single }
-        if (single.closed?.length) audit('fork-browser-extra-pages-closed', { taskId: task.taskId, port: launched.port, closed: single.closed })
-      } catch (error) {
-        browserHandle.singlePageError = String(error?.message ?? error)
-        audit('fork-browser-extra-pages-close-failed', { taskId: task.taskId, port: launched.port, error: browserHandle.singlePageError })
-      }
+    // v3.10.2: pagefile-missing no longer forces a single page; it caps the app
+    // window at 5 pages. With a pagefile, browserSingleAppWindow=false is uncapped.
+    const launchMemory = await readSystemMemory()
+    const launchPageLimit = resolveBrowserPageLimit({
+      singleAppWindow: cfg.browserSingleAppWindow,
+      pagefileMissing: isPagefileMissing(launchMemory),
+      hasPageFile: launchMemory?.hasPageFile === true || Number(launchMemory?.pageFileMB) > 0,
+    })
+    try {
+      const single = await enforceSinglePageTarget(launched.port, { maxPages: launchPageLimit })
+      browserHandle.singlePage = { at: nowMs(), ...single, maxPages: launchPageLimit }
+      if (single.closed?.length) audit('fork-browser-extra-pages-closed', { taskId: task.taskId, port: launched.port, closed: single.closed, maxPages: launchPageLimit })
+    } catch (error) {
+      browserHandle.singlePageError = String(error?.message ?? error)
+      audit('fork-browser-extra-pages-close-failed', { taskId: task.taskId, port: launched.port, error: browserHandle.singlePageError })
     }
     if (priority) {
       const event = !priority.ok ? 'fork-browser-priority-failed' : priority.partial ? 'fork-browser-priority-partial' : 'fork-browser-priority'
@@ -2466,12 +2472,16 @@ export function apply(ctx, config) {
       try {
         appendJsonlRotated(path.join(layout.dataDir, 'browser-samples.jsonl'), { taskId: task.taskId, ...browser.last }, diagnosticLogOptions())
       } catch { /* diagnostics only */ }
-      const singlePageMode = cfg.browserSingleAppWindow !== false || memorySnapshot?.pagefileMissing === true || memorySnapshot?.hasPageFile === false
+      const pageLimit = resolveBrowserPageLimit({
+        singleAppWindow: cfg.browserSingleAppWindow,
+        pagefileMissing: memorySnapshot?.pagefileMissing === true,
+        hasPageFile: memorySnapshot?.hasPageFile !== false,
+      })
       try {
-        const single = await enforceSinglePageTarget(browser.port, { maxPages: singlePageMode ? 1 : Number.MAX_SAFE_INTEGER })
-        browser.singlePage = { at: now, ...single }
-        if (singlePageMode && single.closed?.length) {
-          audit('fork-browser-extra-pages-closed', { taskId: task.taskId, port: browser.port, closed: single.closed })
+        const single = await enforceSinglePageTarget(browser.port, { maxPages: pageLimit })
+        browser.singlePage = { at: now, ...single, maxPages: pageLimit }
+        if (single.closed?.length) {
+          audit('fork-browser-extra-pages-closed', { taskId: task.taskId, port: browser.port, closed: single.closed, maxPages: pageLimit })
         }
         if (single.ok !== false && Number(single.count) === 0) {
           const since = Number(browser.noPageSince) || now

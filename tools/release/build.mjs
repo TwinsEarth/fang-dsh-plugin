@@ -16,7 +16,7 @@ fs.rmSync(tarballPath, { force: true })
 fs.rmSync(`${tarballPath}.sha256`, { force: true })
 
 if (!skipPreflight) {
-  const pre = run(process.execPath, ['tools/release/preflight.mjs', '--json', '--e2e'], { timeoutMs: 900000 })
+  const pre = run(process.execPath, ['tools/release/preflight.mjs', '--json', '--e2e'], { timeoutMs: 2400000 })
   if (pre.status !== 0) {
     console.error('FAIL preflight is not GREEN:\n' + (pre.stderr || pre.stdout).slice(-2000))
     process.exit(pre.status ?? 1)

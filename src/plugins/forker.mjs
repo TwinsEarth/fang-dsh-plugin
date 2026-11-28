@@ -33,7 +33,6 @@ import { spawn as spawnProcess, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { createRequire } from 'node:module'
 import net from 'node:net'
 import path from 'node:path'
 import {
@@ -67,7 +66,8 @@ import { runMainGate, formatGateFailure } from '../lib/main-gate.mjs'
 import { matchesProcessIdentity } from '../lib/process-identity.mjs'
 import { DEFAULT_FORK_SEED, applyForkSeedToProfile } from '../lib/fork-seed.mjs'
 import { loadAcceleratedKnownEventTypes, normalizeCoreMode, pruneAliasStubs, sanitizeAcceleratedForkSessions, writeAcceleratedForkProfile } from '../lib/accelerated-fork.mjs'
-import { OFFICIAL_EXPERIMENTAL_BUNDLES, NODE_COMPAT_BUNDLE, parsePatchEntries } from '../lib/essence.mjs'
+import { OFFICIAL_EXPERIMENTAL_BUNDLES, NODE_COMPAT_BUNDLE, parsePatchEntries, serializePatchEntries } from '../lib/essence.mjs'
+import { DEEPSEEK_SCOPE, DSH_SCOPES, TWINSEARTH_SCOPE, engineRangeOf, normalizeProfilePackage, packageBasename, packageScope, resolveCoreScope, resolveDshVersion, resolveInstalledPackage, satisfiesDshRange, scopeVariant } from '../lib/profile-compat.mjs'
 import { accelNodeModulesRoot, acceleratedCoreInfo, resolveAcceleratedCore } from '../lib/accelerated-install.mjs'
 import { buildJobHostArgs, jobObjectPaths, jobObjectSummary, readJobReady, resolveJobHostPath, JOB_HEARTBEAT_GRACE_MS, JOB_HEARTBEAT_TIMEOUT_MS } from '../lib/job-object.mjs'
 import { DEFAULT_MAX_FORKS, HARD_MAX_FORKS } from '../lib/fork-capacity.mjs'
@@ -101,23 +101,38 @@ const PORT_HOST = '127.0.0.1'
 const PORT_PROBE_TIMEOUT_MS = 5000
 /** Bundle list of the clean fork profile: base + web app + this bundle (Cordis patch). */
 const CLEAN_TEMPLATE_BUNDLES = ['@twinsearth/dsh-fang-node-compat', '@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']
+/** Official DSH packages that a profile patch may legitimately name without an inspectable manifest. */
+const OFFICIAL_PATCH_BASENAMES = new Set([
+  ...OFFICIAL_EXPERIMENTAL_BUNDLES.map((name) => packageBasename(name)),
+  'dsh-base',
+  'dsh-web-app',
+  'dsh-client-ui-settings-general',
+  'dsh-host-directory-picker-browse',
+  'dsh-client-ui-directory-picker-browse',
+])
+const DEFAULT_CORE_SCOPE = DEEPSEEK_SCOPE
 
 // v3.1.0: DSH's first-run preview notice persists ui-settings-general.welcomeNoticeVersion.
 // A clean profile that omits the row leaves the config form unavailable, so 「继续」 always
 // reports "暂时无法保存确认状态". Seed the acknowledgement in every generated clean profile;
 // the fork lock then appends its own disable rows.
-const WELCOME_NOTICE_PATCH = [
-  '- id: ui-settings-general',
-  '  name: "@deepseek-ai/dsh-client-ui-settings-general"',
-  '  config:',
-  '    welcomeNoticeVersion: 2026-09-28.1',
-  '',
-].join('\n')
+export function buildWelcomeNoticePatch(scope = DEFAULT_CORE_SCOPE) {
+  const packageName = `${String(scope || DEFAULT_CORE_SCOPE)}/dsh-client-ui-settings-general`
+  return [
+    '- id: ui-settings-general',
+    `  name: "${packageName}"`,
+    '  config:',
+    '    welcomeNoticeVersion: 2026-09-28.1',
+    '',
+  ].join('\n')
+}
+
+const WELCOME_NOTICE_PATCH = buildWelcomeNoticePatch()
 
 const DEFAULTS = {
   cliPath: '',
   profileTemplate: '',
-  startTimeoutMs: 60000,
+  startTimeoutMs: 120000,
   maxForks: DEFAULT_MAX_FORKS,
   allowMultiFork: true,
   maxLogLines: 400,
@@ -150,7 +165,7 @@ export const Config = z
       .string()
       .default('')
       .description('母版 profile 目录：clone 源 / node_modules junction 源（cleanTemplate 时只用后者）'),
-    startTimeoutMs: z.natural().default(60000).description('等待 web URL 的启动超时（毫秒）'),
+    startTimeoutMs: z.natural().default(120000).description('等待 web URL 的启动超时（毫秒）'),
     maxForks: z.natural().max(HARD_MAX_FORKS).default(DEFAULT_MAX_FORKS).description('允许同时存活的分身上限；普通版默认 5，硬上限 100（专业版 20 / 团队版 100 为预留档位），仍受 Commit 余量守卫限制'),
     allowMultiFork: z.boolean().default(true).description('是否允许 maxForks>1；默认 true，仍受 Commit 余量守卫限制'),
     maxLogLines: z.natural().default(400).description('每个分身 stdout 滚动缓冲行数'),
@@ -313,54 +328,60 @@ export function buildForkChildEnv(base = process.env, overrides = {}) {
  * the auto row and mounts the browse backend + its client surface directly; both
  * package names exist as installation dependencies of the same DSH release.
  */
-export const HEADLESS_PICKER_OVERLAY = [
-  '# dsh-Fang v3.1.7: headless web host (dsh.cmd --no-open) has no native chooser window.',
-  '# Pin the directory-picker interaction to the browser dialog.',
-  '- id: directory-picker',
-  '  disabled: true',
-  '- insert:',
-  '    - id: directory-picker-browse',
-  "      name: '@deepseek-ai/dsh-host-directory-picker-browse'",
-  '    - id: ui-directory-picker-browse',
-  "      name: '@deepseek-ai/dsh-client-ui-directory-picker-browse'",
-  '',
-].join('\n')
+export function buildHeadlessPickerOverlay({ hostScope = DEFAULT_CORE_SCOPE, clientScope = DEFAULT_CORE_SCOPE } = {}) {
+  const host = `${String(hostScope || DEFAULT_CORE_SCOPE)}/dsh-host-directory-picker-browse`
+  const client = `${String(clientScope || DEFAULT_CORE_SCOPE)}/dsh-client-ui-directory-picker-browse`
+  return [
+    '# dsh-Fang v3.1.7: headless web host (dsh.cmd --no-open) has no native chooser window.',
+    '# Pin the directory-picker interaction to the browser dialog.',
+    '- id: directory-picker',
+    '  disabled: true',
+    '- insert:',
+    '    - id: directory-picker-browse',
+    `      name: '${host}'`,
+    '    - id: ui-directory-picker-browse',
+    `      name: '${client}'`,
+    '',
+  ].join('\n')
+}
+
+export const HEADLESS_PICKER_OVERLAY = buildHeadlessPickerOverlay()
 
 /** File name of the headless launch overlay inside the fork/essence-runtime profile. */
 export const HEADLESS_PICKER_OVERLAY_FILE = 'fang-headless.patch.yml'
 
-/** Whether this DSH installation carries the browse-picker pair the overlay mounts. */
-export function headlessPickerSupported({ cliPath = '' } = {}) {
-  const names = [
-    '@deepseek-ai/dsh-host-directory-picker-browse',
-    '@deepseek-ai/dsh-client-ui-directory-picker-browse',
-  ]
-  let require = null
-  try { require = createRequire(import.meta.url) } catch { require = null }
-  const anchors = []
+function headlessPickerRoots(cliPath = '') {
+  const roots = [path.join(FANG_ROOT, 'node_modules'), path.join(FANG_ROOT, 'cli', 'node_modules')]
+  const cliRoot = accelNodeModulesRoot(cliPath)
+  if (cliRoot) roots.push(cliRoot)
   // Desktop install: <root>/resources/app.asar/dsh/node_modules (asar-aware fs in the host).
-  try { anchors.push(path.join(path.dirname(process.execPath), 'resources', 'app.asar', 'dsh', 'node_modules')) } catch { /* ignore */ }
-  // Launcher-derived install root: .../resources/runtime/cli/bin/dsh.cmd → .../resources/app.asar/dsh/node_modules
+  try { roots.push(path.join(path.dirname(process.execPath), 'resources', 'app.asar', 'dsh', 'node_modules')) } catch { /* ignore */ }
   const cli = String(cliPath ?? '').trim()
   if (cli) {
     const resources = path.resolve(path.dirname(cli), '..', '..', '..', '..', 'resources')
-    anchors.push(path.join(resources, 'app.asar', 'dsh', 'node_modules'))
+    roots.push(path.join(resources, 'app.asar', 'dsh', 'node_modules'))
   }
-  for (const name of names) {
-    let found = false
-    if (require) {
-      try { require.resolve(name); found = true } catch { /* not resolvable here */ }
-    }
-    if (!found) {
-      for (const anchor of anchors) {
-        try {
-          if (fs.existsSync(path.join(anchor, ...name.split('/'), 'package.json'))) { found = true; break }
-        } catch { /* ignore */ }
-      }
-    }
-    if (!found) return false
+  return [...new Set(roots.filter(Boolean))]
+}
+
+/** Resolve the installed scope of the browse-picker host/client pair, or null. */
+export function headlessPickerScopes({ cliPath = '', coreScope = DEFAULT_CORE_SCOPE } = {}) {
+  const roots = headlessPickerRoots(cliPath)
+  const prefer = DSH_SCOPES.includes(String(coreScope ?? '').trim()) ? String(coreScope).trim() : DEFAULT_CORE_SCOPE
+  const host = resolveInstalledPackage('dsh-host-directory-picker-browse', roots, { preferScope: prefer })
+  const client = resolveInstalledPackage('dsh-client-ui-directory-picker-browse', roots, { preferScope: prefer })
+  if (!host || !client) return null
+  return {
+    hostScope: host.name.slice(0, host.name.indexOf('/')),
+    clientScope: client.name.slice(0, client.name.indexOf('/')),
+    host: host.name,
+    client: client.name,
   }
-  return true
+}
+
+/** Whether this DSH installation carries the browse-picker pair the overlay mounts. */
+export function headlessPickerSupported({ cliPath = '', coreScope = DEFAULT_CORE_SCOPE } = {}) {
+  return headlessPickerScopes({ cliPath, coreScope }) !== null
 }
 
 /**
@@ -368,18 +389,21 @@ export function headlessPickerSupported({ cliPath = '' } = {}) {
  * `DSH_FANG_HEADLESS_PICKER_PATCH=0` opts out; an installation without the browse
  * pair keeps the DSH default (native) so an unknown-version host is not patched blind.
  * @param {string} profileDir The fork/essence-runtime profile directory.
- * @param {{cliPath?: string, supported?: boolean}} [options] The launcher the fork will
- *   be started with; `supported` overrides the installation probe (tests).
+ * @param {{cliPath?: string, supported?: boolean, hostScope?: string, clientScope?: string}} [options] The launcher
+ *   the fork will be started with; `supported`/scopes override the installation probe (tests).
  * @returns {string|null} The overlay path to pass as `--patch`, or null.
  */
-export function writeHeadlessPickerOverlay(profileDir, { cliPath = '', supported } = {}) {
+export function writeHeadlessPickerOverlay(profileDir, { cliPath = '', supported, hostScope, clientScope, coreScope = DEFAULT_CORE_SCOPE } = {}) {
   if (String(process.env.DSH_FANG_HEADLESS_PICKER_PATCH ?? '1') === '0') return null
   if (!profileDir || !exists(profileDir)) return null
-  const available = typeof supported === 'boolean' ? supported : headlessPickerSupported({ cliPath })
+  const detected = headlessPickerScopes({ cliPath, coreScope })
+  const available = typeof supported === 'boolean' ? supported : detected !== null
   if (!available) return null
+  const host = String(hostScope ?? detected?.hostScope ?? DEFAULT_CORE_SCOPE)
+  const client = String(clientScope ?? detected?.clientScope ?? DEFAULT_CORE_SCOPE)
   const file = path.join(profileDir, HEADLESS_PICKER_OVERLAY_FILE)
   try {
-    writeFileAtomic(file, HEADLESS_PICKER_OVERLAY)
+    writeFileAtomic(file, buildHeadlessPickerOverlay({ hostScope: host, clientScope: client }))
     return file
   } catch {
     return null
@@ -417,9 +441,15 @@ export function resolvePortPool(pool) {
  * bundle — nothing inherited from the mother profile.
  * @returns {{name:string, version:string, private:boolean, dsh:{profile:{bundles:string[]}}}}
  */
-export function buildTemplatePackageJson({ bundleName = DEFAULTS.bundleName, forkProfileTag = DEFAULTS.forkProfileTag } = {}) {
+export function buildTemplatePackageJson({ bundleName = DEFAULTS.bundleName, forkProfileTag = DEFAULTS.forkProfileTag, coreScope = DEFAULT_CORE_SCOPE } = {}) {
   const tag = safeProfile(forkProfileTag)
-  const bundles = [...CLEAN_TEMPLATE_BUNDLES, String(bundleName ?? '').trim() || DEFAULTS.bundleName]
+  const scope = DSH_SCOPES.includes(String(coreScope ?? '').trim()) ? String(coreScope).trim() : DEFAULT_CORE_SCOPE
+  const bundles = [
+    NODE_COMPAT_BUNDLE,
+    `${scope}/dsh-base`,
+    `${scope}/dsh-web-app`,
+    String(bundleName ?? '').trim() || DEFAULTS.bundleName,
+  ]
   return {
     name: `dsh-fang-fork-${tag}`,
     version: '1.0.0',
@@ -558,16 +588,24 @@ function packageScopeVariant(name) {
   return null
 }
 
-function packageRoots(profileDir, cliPath = '') {
+function packageRoots(profileDir, cliPath = '', extraRoots = []) {
   const roots = new Set([
     path.join(String(profileDir), 'node_modules'),
     path.join(FANG_ROOT, 'node_modules'),
     path.join(FANG_ROOT, 'cli', 'node_modules'),
     path.join(FANG_ROOT, '..', 'cli', 'node_modules'),
   ])
+  for (const root of Array.isArray(extraRoots) ? extraRoots : []) {
+    if (root) roots.add(String(root))
+  }
   const cliRoot = accelNodeModulesRoot(cliPath)
   if (cliRoot) roots.add(cliRoot)
   return [...roots]
+}
+
+function installedScopeFor(name, roots = [], fallback = DEFAULT_CORE_SCOPE) {
+  const found = resolveInstalledPackage(name, roots, { preferScope: fallback })
+  return found ? found.name.slice(0, found.name.indexOf('/')) : fallback
 }
 
 function bundlePatchCandidates(profileDir, bundleName, cliPath = '') {
@@ -593,7 +631,7 @@ function packageClientDeclared(profileDir, cliPath, packageName) {
 }
 
 /** Read one bundle patch and return every bare package name it mounts (both scope variants). */
-function bundlePackageNames(profileDir, bundleName, cliPath = '') {
+function bundlePackageNames(profileDir, bundleName, cliPath = '', coreScope = DEFAULT_CORE_SCOPE) {
   const found = new Set()
   for (const candidate of bundlePatchCandidates(profileDir, bundleName, cliPath)) {
     if (!exists(candidate)) continue
@@ -620,7 +658,13 @@ function bundlePackageNames(profileDir, bundleName, cliPath = '') {
   // Keep only rows with a browser half. A scope variant absent from this
   // install is kept when its counterpart declares one, so stock and
   // accelerated package names both match.
+  const officialCanonical = new Set(OFFICIAL_EXPERIMENTAL_BUNDLES.flatMap((name) => [
+    name,
+    scopeVariant(name, DEEPSEEK_SCOPE),
+    scopeVariant(name, TWINSEARTH_SCOPE),
+  ]))
   return [...found].filter((name) => {
+    if (officialCanonical.has(name) && packageScope(name) !== coreScope) return false
     const declared = packageClientDeclared(profileDir, cliPath, name)
     if (declared !== undefined) return declared
     const variant = packageScopeVariant(name)
@@ -635,10 +679,11 @@ function bundlePackageNames(profileDir, bundleName, cliPath = '') {
  * @param {string} profileDir
  * @returns {{stages: Array<{delayMs:number, packages:string[]}>, counts: number[]}}
  */
-export function buildStagedLoadingConfig(profileDir, cliPath = '') {
+export function buildStagedLoadingConfig(profileDir, cliPath = '', coreScope = DEFAULT_CORE_SCOPE) {
+  const scope = DSH_SCOPES.includes(String(coreScope ?? '').trim()) ? String(coreScope).trim() : DEFAULT_CORE_SCOPE
   const assigned = new Set()
   const stages = STAGED_LOADING_BUNDLES.map(({ delayMs, bundles }) => {
-    const packages = [...new Set(bundles.flatMap((name) => bundlePackageNames(profileDir, name, cliPath)))]
+    const packages = [...new Set(bundles.flatMap((name) => bundlePackageNames(profileDir, name, cliPath, scope)))]
       .filter((name) => !assigned.has(name))
     for (const name of packages) assigned.add(name)
     return { delayMs, packages }
@@ -648,11 +693,15 @@ export function buildStagedLoadingConfig(profileDir, cliPath = '') {
 
 
 /** 2026-11-28：把分阶段加载配置合并进 profile 的 modules patch 行；stock/accelerated 都执行。 */
-export function applyForkStagedLoadingSurface(profileDir, cliPath = '') {
+export function applyForkStagedLoadingSurface(profileDir, cliPath = '', coreScope = '') {
   try {
     const patchFile = path.join(String(profileDir), 'cordis.patch.yml')
     const entries = parsePatchEntries(exists(patchFile) ? fs.readFileSync(patchFile, 'utf8') : '').entries
-    const staged = buildStagedLoadingConfig(profileDir, cliPath)
+    const roots = packageRoots(profileDir, cliPath)
+    const scope = DSH_SCOPES.includes(String(coreScope ?? '').trim())
+      ? String(coreScope).trim()
+      : resolveCoreScope({ profileDir, roots, fallback: DEFAULT_CORE_SCOPE })
+    const staged = buildStagedLoadingConfig(profileDir, cliPath, scope)
     if (staged.stages.length === 0) return { ok: true, skipped: 'no-stage-packages', stagedLoading: staged }
     const modulesEntry = entries.find((entry) => String(entry?.id ?? '') === 'modules')
     if (modulesEntry) {
@@ -664,6 +713,100 @@ export function applyForkStagedLoadingSurface(profileDir, cliPath = '') {
     return { ok: true, stagedLoading: staged }
   } catch (error) {
     return { ok: false, error: String(error?.message ?? error) }
+  }
+}
+
+/**
+ * v3.10.2: normalize package names inside the profile's cordis.patch.yml.
+ * A patch row whose package cannot resolve against the core that will launch is
+ * as fatal as a stale bundle, so rows are remapped, dropped, or engines-checked
+ * with the same policy as profile bundles.
+ */
+export function normalizeProfilePatchScope(profileDir, { roots = [], dshVersion = '', coreScope = DEFAULT_CORE_SCOPE } = {}) {
+  const patchFile = path.join(String(profileDir), 'cordis.patch.yml')
+  if (!exists(patchFile)) return { ok: true, changed: false, dropped: [] }
+  const parsed = parsePatchEntries(fs.readFileSync(patchFile, 'utf8'))
+  if (parsed.errors?.length) return { ok: false, error: 'patch-parse-failed', detail: parsed.errors.join('; ') }
+  const dropped = []
+  let changed = false
+  const normalizeEntry = (entry) => {
+    if (!entry || typeof entry !== 'object') return { keep: true, entry }
+    const name = String(entry.name ?? '').trim()
+    if (name && DSH_SCOPES.includes(packageScope(name))) {
+      const scope = packageScope(name)
+      let target = ''
+      if (coreScope === TWINSEARTH_SCOPE) {
+        const installed = resolveInstalledPackage(name, roots, { preferScope: TWINSEARTH_SCOPE })
+        if (installed) target = installed.name
+        else {
+          dropped.push(name)
+          return { keep: false, entry }
+        }
+      } else if (scope === DEEPSEEK_SCOPE) {
+        target = name
+      } else {
+        const installed = resolveInstalledPackage(name, roots, { preferScope: DEEPSEEK_SCOPE })
+        if (installed) target = installed.name
+        else if (OFFICIAL_PATCH_BASENAMES.has(packageBasename(name))) target = scopeVariant(name, DEEPSEEK_SCOPE)
+        else if (resolveInstalledPackage(name, roots, { preferScope: TWINSEARTH_SCOPE })) target = name
+        else {
+          dropped.push(name)
+          return { keep: false, entry }
+        }
+      }
+      if (target && target !== name) {
+        entry.name = target
+        changed = true
+      }
+      let inspected = resolveInstalledPackage(entry.name, roots, { preferScope: coreScope })
+      if (!inspected) inspected = resolveInstalledPackage(entry.name, roots, { preferScope: packageScope(entry.name) })
+      const engine = engineRangeOf(inspected?.pkg)
+      if (engine && dshVersion && !satisfiesDshRange(dshVersion, engine)) {
+        dropped.push(`${entry.name} (engines.dsh ${engine} vs ${dshVersion})`)
+        return { keep: false, entry }
+      }
+    }
+    if (Array.isArray(entry.insert)) {
+      const kept = []
+      for (const child of entry.insert) {
+        const normalized = normalizeEntry(child)
+        if (normalized.keep) kept.push(normalized.entry)
+        else changed = true
+      }
+      if (kept.length !== entry.insert.length) changed = true
+      entry.insert = kept
+    }
+    return { keep: true, entry }
+  }
+  const kept = []
+  for (const entry of parsed.entries) {
+    const normalized = normalizeEntry(entry)
+    if (normalized.keep) kept.push(normalized.entry)
+    else changed = true
+  }
+  if (changed) fs.writeFileSync(patchFile, serializePatchEntries(kept), 'utf8')
+  return { ok: true, changed, dropped }
+}
+
+/**
+ * v3.10.2: enforce one bundle compatibility policy for every spawn path:
+ * - map known DSH bundles to the installed @deepseek-ai / @twinsearth scope;
+ * - drop bundles whose package is absent from an inspectable install;
+ * - drop third-party bundles whose engines.dsh rejects the installed runtime.
+ * Stock official bundles are trusted when app.asar hides their manifests.
+ */
+export function applyForkProfileCompatibility(profileDir, { roots = [], dshVersion = '', coreScope = DEFAULT_CORE_SCOPE, bundleName = DEFAULTS.bundleName } = {}) {
+  const trustedNames = [...OFFICIAL_EXPERIMENTAL_BUNDLES]
+  const result = normalizeProfilePackage({ profileDir, roots, dshVersion, coreScope, trustedNames })
+  const patch = normalizeProfilePatchScope(profileDir, { roots, dshVersion, coreScope })
+  return {
+    ...result,
+    coreScope,
+    dshVersion,
+    patchChanged: patch.changed === true,
+    patchDropped: patch.dropped ?? [],
+    ok: result.ok === true && patch.ok === true,
+    error: result.error ?? patch.error ?? null,
   }
 }
 
@@ -1081,13 +1224,20 @@ export function apply(ctx, config) {
     const warnings = []
     try {
       ensureDir(templateDir)
+      const coreScope = DSH_SCOPES.includes(String(opts.coreScope ?? '').trim())
+        ? String(opts.coreScope).trim()
+        : DEFAULT_CORE_SCOPE
+      const settingsScope = DSH_SCOPES.includes(String(opts.settingsScope ?? '').trim())
+        ? String(opts.settingsScope).trim()
+        : coreScope
       writeJsonAtomic(
         path.join(templateDir, 'package.json'),
-        buildTemplatePackageJson({ bundleName: cfg.bundleName, forkProfileTag: cfg.forkProfileTag }),
+        buildTemplatePackageJson({ bundleName: cfg.bundleName, forkProfileTag: cfg.forkProfileTag, coreScope }),
       )
       files.push('package.json')
       for (const name of ['cordis.yml', 'cordis.patch.yml']) {
-        writeFileAtomic(path.join(templateDir, name), name === 'cordis.patch.yml' ? WELCOME_NOTICE_PATCH : '[]\n')
+        const content = name === 'cordis.patch.yml' ? buildWelcomeNoticePatch(settingsScope) : '[]\n'
+        writeFileAtomic(path.join(templateDir, name), content)
         files.push(name)
       }
       const srcRaw = String(opts.nodeModulesSource ?? '').trim()
@@ -1233,9 +1383,20 @@ export function apply(ctx, config) {
     } else if (useCleanTemplate) {
       // Forker-owned clean template: never written into the mother profile directory.
       const cleanDir = path.join(homeDir, 'templates', forkProfileTag)
+      // v3.10.2: the template core must use the same scope as the installation the
+      // fork will launch against. Core mode is authoritative; the source profile's
+      // core bundle is used only when no usable mode reached this layer.
+      const templateRoots = packageRoots(sourceTemplateDir, cfg.cliPath, [nodeModulesSource])
+      const detectedScope = resolveCoreScope({ profileDir: sourceTemplateDir, roots: templateRoots, fallback: DEFAULT_CORE_SCOPE })
+      const coreScope = coreMode === 'accelerated'
+        ? TWINSEARTH_SCOPE
+        : (detectedScope === TWINSEARTH_SCOPE ? DEEPSEEK_SCOPE : detectedScope)
+      const settingsScope = installedScopeFor('dsh-client-ui-settings-general', templateRoots, coreScope)
       const ensured = ensureTemplate({
         templateDir: cleanDir,
         nodeModulesSource: exists(nodeModulesSource) ? nodeModulesSource : '',
+        coreScope,
+        settingsScope,
       })
       if (!ensured.ok) {
         return {
@@ -1340,8 +1501,11 @@ export function apply(ctx, config) {
   }
 
 /** 2026-11-22：任何 stock 分身启动前都补齐官方 15 个实验性 bundle（不依赖 orchestrator 的
- * post-provision 步骤；修复 repair/restore 重新 provision 后实验性全关的回归）。 */
-function applyForkExperimentalSurface(profileDir) {
+ * post-provision 步骤；修复 repair/restore 重新 provision 后实验性全关的回归）。
+ * v3.10.2: bundle names follow the installed core scope; packages absent from an
+ * inspectable accelerated install are not added. Stock app.asar officially trusts
+ * the profile's @deepseek-ai scope because its manifests are not on disk. */
+function applyForkExperimentalSurface(profileDir, { roots = [], coreScope = DEFAULT_CORE_SCOPE, dshVersion = '' } = {}) {
   try {
     const pkgFile = path.join(String(profileDir), 'package.json')
     const patchFile = path.join(String(profileDir), 'cordis.patch.yml')
@@ -1351,9 +1515,21 @@ function applyForkExperimentalSurface(profileDir) {
     pkg.dsh.profile = pkg.dsh.profile && typeof pkg.dsh.profile === 'object' ? pkg.dsh.profile : {}
     const bundles = Array.isArray(pkg.dsh.profile.bundles) ? [...pkg.dsh.profile.bundles] : []
     pkg.dependencies = pkg.dependencies && typeof pkg.dependencies === 'object' ? pkg.dependencies : {}
-    pkg.dependencies[NODE_COMPAT_BUNDLE] = '^0.1.0'
-    if (!bundles.includes(NODE_COMPAT_BUNDLE)) bundles.unshift(NODE_COMPAT_BUNDLE)
-    for (const name of OFFICIAL_EXPERIMENTAL_BUNDLES) if (!bundles.includes(name)) bundles.push(name)
+    pkg.dependencies[NODE_COMPAT_BUNDLE] = pkg.dependencies[NODE_COMPAT_BUNDLE] ?? '^0.1.0'
+    const compat = resolveInstalledPackage(NODE_COMPAT_BUNDLE, roots, { preferScope: TWINSEARTH_SCOPE })
+    if (compat && !bundles.includes(compat.name)) bundles.unshift(compat.name)
+    const installedOfficial = []
+    const dropped = []
+    for (const canonical of OFFICIAL_EXPERIMENTAL_BUNDLES) {
+      const installed = resolveInstalledPackage(scopeVariant(canonical, coreScope), roots, { preferScope: coreScope })
+      const actual = installed?.name ?? (coreScope === DEEPSEEK_SCOPE ? scopeVariant(canonical, DEEPSEEK_SCOPE) : '')
+      if (!actual) {
+        dropped.push({ name: canonical, reason: 'bundle-not-installed' })
+        continue
+      }
+      installedOfficial.push(actual)
+      if (!bundles.includes(actual)) bundles.push(actual)
+    }
     pkg.dsh.profile.bundles = bundles
     writeJsonAtomic(pkgFile, pkg)
     // 把 node-compat 实际安装到 fork profile；否则 DSH 会跳过第一个 bundle。
@@ -1369,11 +1545,16 @@ function applyForkExperimentalSurface(profileDir) {
       ensureDir(path.dirname(compatTarget))
       copyTree(compatSource, compatTarget)
     }
+    const canonicalSet = new Set(OFFICIAL_EXPERIMENTAL_BUNDLES.flatMap((name) => [name, scopeVariant(name, TWINSEARTH_SCOPE), scopeVariant(name, DEEPSEEK_SCOPE)]))
     const entries = parsePatchEntries(exists(patchFile) ? fs.readFileSync(patchFile, 'utf8') : '').entries
-    const kept = entries.filter((entry) => !OFFICIAL_EXPERIMENTAL_BUNDLES.includes(String(entry?.name ?? '')))
-    for (const name of OFFICIAL_EXPERIMENTAL_BUNDLES) kept.push({ id: `official-exp-${name.slice(-8)}`, name, disabled: false })
+    const kept = entries.filter((entry) => {
+      const id = String(entry?.id ?? '')
+      const name = String(entry?.name ?? '')
+      return !id.startsWith('official-exp-') && !canonicalSet.has(name)
+    })
+    for (const name of installedOfficial) kept.push({ id: `official-exp-${name.slice(-8)}`, name, disabled: false })
     fs.writeFileSync(patchFile, `${JSON.stringify(kept, null, 2)}\n`, 'utf8')
-    return { ok: true, bundles: OFFICIAL_EXPERIMENTAL_BUNDLES.length }
+    return { ok: true, coreScope, dshVersion, bundles: installedOfficial.length, dropped }
   } catch (error) {
     return { ok: false, error: String(error?.message ?? error) }
   }
@@ -1433,6 +1614,16 @@ function applyForkExperimentalSurface(profileDir) {
     if (starting() >= maxForks) return { forkId, ok: false, error: 'max-forks', limit: maxForks }
 
     const collector = createTextTail(maxLogLines)
+    const startupLogFile = path.join(homeDir, 'run', 'fork-startup.log')
+    const dumpStartupLog = (reason) => {
+      try {
+        const safe = collector.text.replace(/([?&])token=[^&#\s]*/gi, '$1token=<redacted>')
+        ensureDir(path.dirname(startupLogFile))
+        fs.writeFileSync(startupLogFile, `# ${reason}\n${safe}`, 'utf8')
+      } catch {
+        /* best effort: diagnostics must never mask the original failure */
+      }
+    }
     const rec = previous ?? { forkId, createdAt: nowMs(), taskTitle: '' }
     Object.assign(rec, {
       forkId,
@@ -1546,13 +1737,41 @@ function applyForkExperimentalSurface(profileDir) {
     }
     // 2026-11-22：provision / repair / restore 可能把 profile 重置成干净模板；启动前
     // 无条件补齐官方 15 个实验性 bundle，避免实验性页面全关（不依赖 orchestrator 后置步骤）。
+    // v3.10.2: scope 由 profile/安装态决定，accelerated 不再使用 stock @deepseek-ai 名单。
+    const compatRoots = packageRoots(rec.profileDir, cliPath)
+    const compatDshVersion = resolveDshVersion({ roots: compatRoots })
+    const detectedCoreScope = resolveCoreScope({ profileDir: rec.profileDir, roots: compatRoots, fallback: DEFAULT_CORE_SCOPE })
+    // Core mode decides which installation actually launches. A profile previously
+    // written with the other scope is remapped below instead of trusted.
+    const compatCoreScope = rec.coreMode === 'accelerated'
+      ? TWINSEARTH_SCOPE
+      : (detectedCoreScope === TWINSEARTH_SCOPE ? DEEPSEEK_SCOPE : detectedCoreScope)
     if (rec.coreMode !== 'accelerated') {
-      rec.experimentalSurface = applyForkExperimentalSurface(rec.profileDir)
+      rec.experimentalSurface = applyForkExperimentalSurface(rec.profileDir, { roots: compatRoots, coreScope: compatCoreScope, dshVersion: compatDshVersion })
       if (rec.experimentalSurface.ok !== true) audit(AUDIT.FORK_CREATED, { forkId, experimentalSurfaceError: rec.experimentalSurface.error })
+    }
+    // v3.10.2: drop absent bundles and engines-incompatible third-party bundles for
+    // every core mode before DSH reads the profile. This is the final safety net for
+    // newly provisioned, restored and template-replayed forks.
+    rec.profileCompat = applyForkProfileCompatibility(rec.profileDir, {
+      roots: compatRoots,
+      dshVersion: compatDshVersion,
+      coreScope: compatCoreScope,
+      bundleName: cfg.bundleName,
+    })
+    if (rec.profileCompat.ok !== true) audit(AUDIT.FORK_CREATED, { forkId, profileCompatError: rec.profileCompat.error })
+    else if (rec.profileCompat.dropped?.length || rec.profileCompat.patchDropped?.length) {
+      audit(AUDIT.FORK_CREATED, {
+        forkId,
+        profileCompatDropped: rec.profileCompat.dropped,
+        profileCompatPatchDropped: rec.profileCompat.patchDropped,
+        profileCompatCoreScope: compatCoreScope,
+        profileCompatDshVersion: compatDshVersion,
+      })
     }
     // 2026-11-28：分阶段加载对 stock 与 accelerated 都生效；放在实验性 surface 之后，
     // 避免实验性 patch 重写时丢掉 modules 配置。
-    rec.stagedLoadingSurface = applyForkStagedLoadingSurface(rec.profileDir, cliPath)
+    rec.stagedLoadingSurface = applyForkStagedLoadingSurface(rec.profileDir, cliPath, compatCoreScope)
     if (rec.stagedLoadingSurface.ok !== true) audit(AUDIT.FORK_CREATED, { forkId, stagedLoadingSurfaceError: rec.stagedLoadingSurface.error })
     else audit(AUDIT.FORK_CREATED, { forkId, stagedLoadingStages: rec.stagedLoadingSurface.stagedLoading?.counts ?? [] })
     writeForkMetaOf(rec)
@@ -1655,7 +1874,7 @@ function applyForkExperimentalSurface(profileDir) {
       const patchPaths = []
       // The stock headless-picker overlay mounts @deepseek-ai/* rows; the accelerated
       // core has no such packages, so it is never applied there.
-      const headlessOverlay = coreMode === 'accelerated' ? null : writeHeadlessPickerOverlay(rec.profileDir, { cliPath })
+      const headlessOverlay = coreMode === 'accelerated' ? null : writeHeadlessPickerOverlay(rec.profileDir, { cliPath, coreScope: compatCoreScope })
       if (headlessOverlay) patchPaths.push(headlessOverlay)
       const spec = buildLaunchSpec({ cliPath, profile, port: expectedPort, patchPaths })
       // P0: Windows Job Object. Never fall back to a bare spawn on win32 when
@@ -1857,6 +2076,7 @@ function applyForkExperimentalSurface(profileDir) {
         }
         rec.exit = exitInfo
         rec.exitedAt = nowMs()
+        dumpStartupLog(`exit code=${exitInfo.code} signal=${signal} kind=${exitInfo.kind}`)
         rec.running = false
         rec.child = null
         rec.starting = false
@@ -1932,6 +2152,7 @@ function applyForkExperimentalSurface(profileDir) {
 
       timer = setTimeout(() => {
         rec.lastError = 'timeout'
+        dumpStartupLog(`startup timeout after ${timeoutMs}ms`)
         const stopped = stopRecord(rec)
         persist()
         finish({
@@ -2288,4 +2509,6 @@ export const _internals = {
   EVENTS,
   DEFAULT_PORT_POOL,
   CLEAN_TEMPLATE_BUNDLES,
+  normalizeProfilePatchScope,
+  applyForkProfileCompatibility,
 }

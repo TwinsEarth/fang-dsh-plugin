@@ -131,7 +131,7 @@ export const AUDIT = {
   RUNTIME_ERROR: 'runtime-error',
 }
 
-export const FANG_VERSION = '3.10.1'
+export const FANG_VERSION = '3.10.2'
 
 /**
  * @typedef {object} ForkInfo
@@ -270,3 +270,4 @@ export const ADAPTER_ERROR_STATUS = {
 
 /** Container (AppContainer) executor states. */
 export const CONTAINER = { DISABLED: 'disabled', UNAVAILABLE: 'unavailable', READY: 'ready' }
+

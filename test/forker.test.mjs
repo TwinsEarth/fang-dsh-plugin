@@ -157,6 +157,7 @@ test('module surface + pure helpers (Config defaults / buildSpawnArgs / classify
   assert.deepEqual(defaults.portPool, { start: 18000, end: 18100 })
   assert.equal(defaults.allocatePorts, true)
   assert.equal(defaults.cleanTemplate, true)
+  assert.equal(defaults.startTimeoutMs, 120000)
   assert.equal(defaults.bundleName, '@twinsearth/fang-dsh-plugin')
   assert.equal(defaults.forkProfileTag, 'web-base')
 
