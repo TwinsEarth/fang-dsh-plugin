@@ -1,3 +1,29 @@
+## v3.10.3（2026-11-29）
+**主题：顶部置顶通知单槽 3 秒归档 + 分身看护单行与右下角收起**
+
+### 新增
+- `client.js` 新增 `TOP_NOTICE_INBOX_DELAY_MS=3000` 与 `renderTopNotice(S, app)`：把 `renderNotices`、`renderApprovals`、`renderForkSupervision` 的所有候选收进单槽，同一时刻只 append 一条最新通知；其余候选不占顶部 DOM。
+- 所有置顶候选统一 3 秒归档：到时写入 `S.messageInbox` / `fang.messageInbox.v1`，并加入 `S.hiddenNotices`（分身看护则收起为右下角入口）；旧 `armNoticeArchive` 的 30 秒仅保留给 toast/modal，避免误伤。
+- 「分身看护」新增 `.fang-supervision-bar` 单行布局：标题、两个开关、持久化状态、多开确认与收起在同一行；新增 `S.forkSupervisionCollapsed`、`S.forkSupervisionAutoHideDone` 与 `app.setForkSupervisionCollapsed()`。
+- 右下角新增 `#fang-bottom-dock`，收起后的 `#fang-fork-supervision-pill` 固定在「日志」按钮左侧；点击 pill 可重新展开，`manual:true` 的手动展开不再被 3 秒定时器重复收起。
+- 收件箱/标题及关闭提示中的“30 秒”文案同步改为“置顶提醒 3 秒”，toast 与 modal 的 30 秒归档保持不变。
+- 新增 `test/client-top-notice-dom.test.mjs`，覆盖单槽、3 秒归档、单行看护栏、pill 与日志同 dock、手动展开不复收；`npm run test:dom` 纳入该测试。
+
+### 门禁（发布前必填，来自 dist/preflight.json）
+- tests: 1653 pass / 0 fail / 3 skip（1666 tests，10 todo）
+- e2e: 125/125
+- routes: 129（allowlist） / plugins: 16
+- preflight: GREEN
+
+### 边界（本版明确不做的事）
+- 按“所有置顶消息”执行后，Safe Mode、页面文件、宿主压力、迁移报告等安全横幅也会在 3 秒后收起；需要常驻的安全告警需要后续单独加 critical 例外。
+- 单行布局在极窄面板下会裁剪次要状态文本；操作按钮固定在右侧，优先保证「多开确认/收起」可达。
+- 不改变服务端 API、profile 兼容归一化、浏览器多页策略或公开插件契约；桌面 profile 仍需重启 DSH 才会加载新 client half。
+- 本次不发布 contract 包（无契约变更），发布顺序仍先确认 contract 已存在，再发布 dsh-fang。
+
+### 回滚锚点
+- 升级前快照/上一代目录：active-v3.10.3-pre（母体）；merged-v3.10.3-pre（原身）；plugin-snapshot-<ts>（插件层）
+
 ## v3.10.2（2026-11-29）
 **主题：fork profile scope/engines 彻底归一化、浏览器同一 app 窗口多页并行与无 pagefile 5 页上限**
 

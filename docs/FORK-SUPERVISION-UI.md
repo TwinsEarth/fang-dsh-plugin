@@ -14,7 +14,9 @@
 { "version":1, "autostartForks":true, "supervise":false, "updatedAt":... }
 ```
 
-- UI：主面板「分身看护」两个 checkbox；
+- UI：主面板「分身看护」压成单行（标题、两个 checkbox、持久化状态、多开确认/收起操作同一行）；
+  默认只展示 3 秒，随后自动收入「消息收件箱」，并在右下角「日志」旁保留一个「分身看护」入口，点击可重新展开；
+- 顶部置顶区同一时刻只显示一条最新通知（所有置顶候选共用 3 秒归档；手动展开后不再自动重复收起）；
 - API：
   - `GET  /fang/api/forks/supervision`
   - `POST /fang/api/forks/supervision` body `{ autostartForks?:boolean, supervise?:boolean }`
@@ -47,4 +49,5 @@ forker: runtime supervise can be toggled without restarting the host
 orchestrator: fork supervision toggles persist and apply to the forker
 watchdog autostart preference: settings 默认 / CLI 覆盖 / dry-run 不 autostart
 client-http-contract: 路由与 UI 钩子
+client-top-notice-dom: 单槽置顶 / 3 秒归档 / 单行看护栏 / 右下角收起入口
 ```

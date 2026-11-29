@@ -1416,6 +1416,12 @@ window.__ModuleLoader__.load({
 .readarch-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:4px 8px 8px}
 .readarch-row .hint{flex:1 1 200px}
 .notice--info{border-left-color:var(--f-blue);background:var(--f-blue-wash);border-color:var(--f-blue-line)}
+/* 分身看护：所有开关、状态与操作压成一行，避免多行占用置顶区。 */
+.fang-supervision-bar{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;padding:6px 10px;white-space:nowrap;overflow:hidden}
+.fang-supervision-bar>.fang-supervision-title{flex:0 0 auto;font-size:12.5px;font-weight:600;color:var(--f-text)}
+.fang-supervision-bar>.supervision-toggle{flex:0 0 auto}
+.fang-supervision-bar>.fang-supervision-status{flex:0 1 auto;min-width:0;font-size:11.5px;color:var(--f-text-3);overflow:hidden;text-overflow:ellipsis}
+.fang-supervision-bar>.fang-supervision-actions{margin-left:auto;display:flex;gap:4px;flex:0 0 auto}
 
 /* 侧边图标 / 输入框徽标（宿主内联渲染，不用面板 token 之外的布局） */
 .fang-mount{contain:layout style}
@@ -1886,6 +1892,10 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
         link: { state: 'idle', data: null, error: '', probe: null, target: resolveMotherOrigin(), busy: false },
         approvals: { state: 'idle', items: [], failed: [], degraded: false, error: '', at: 0 },
         forkSupervision: { state: 'idle', data: null, error: '', at: 0 },
+        forkSupervisionCollapsed: false,
+        forkSupervisionAutoHideDone: false,
+        topNoticeSeq: new Map(),
+        topNoticeSeqNext: 0,
         decisions: { state: 'idle', items: [], counts: {}, rev: 0, error: '', at: 0 },
         decisionAi: { state: 'idle', configured: false, provider: null, model: null, providers: [], error: '' },
         decisionOpen: { green: false, gray: false },
@@ -1962,6 +1972,8 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
       let modalArchiveTimer = 0
       let modalArchiveFor = null
       const NOTICE_INBOX_DELAY_MS = 30000
+      // 置顶提醒：只显示一条最新通知，3 秒后收起并归档到消息收件箱。
+      const TOP_NOTICE_INBOX_DELAY_MS = 3000
       const MESSAGE_INBOX_MAX = 100
       const MESSAGE_INBOX_KEY = 'fang.messageInbox.v1'
 
@@ -1975,7 +1987,7 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
         try { window.localStorage?.setItem(MESSAGE_INBOX_KEY, JSON.stringify(S.messageInbox.slice(0, MESSAGE_INBOX_MAX))) } catch { /* best effort */ }
       }
       function archiveMessage({ tone = 'warn', title = '', text = '', at = Date.now(), kind = 'toast' } = {}) {
-        const body = String(text ?? '').trim()
+        const body = String(text ?? '').trim().slice(0, 500)
         if (!body) return null
         const row = { id: String(at) + '-' + Math.random().toString(36).slice(2, 8), at: Number(at) || Date.now(), tone: String(tone || 'warn'), title: String(title || ''), text: body, kind }
         S.messageInbox.unshift(row)
@@ -1990,16 +2002,16 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
         if (archive) archiveMessage({ tone: toast.tone, title: '即时提醒', text: toast.text, at: Date.now(), kind: 'toast' })
         if (alive) render(true)
       }
-      function armNoticeArchive(key, title, text, onDismiss) {
+      function armNoticeArchive(key, title, text, onDismiss, tone = 'warn') {
         if (!key || !text) return
         if (S.noticeTimers.has(key)) return
         const timer = window.setTimeout(() => {
           S.noticeTimers.delete(key)
           if (!alive) return
-          archiveMessage({ tone: 'warn', title, text, at: Date.now(), kind: key })
+          archiveMessage({ tone, title, text, at: Date.now(), kind: key })
           if (typeof onDismiss === 'function') onDismiss()
           render(true)
-        }, NOTICE_INBOX_DELAY_MS)
+        }, TOP_NOTICE_INBOX_DELAY_MS)
         S.noticeTimers.set(key, timer)
       }
       function attachNoticeClose(node, key, title, text, onDismiss) {
@@ -2009,7 +2021,7 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
         if (!actions) return node
         actions.append(button('', {
           size: 'sm', variant: 'quiet', iconOnly: true, icon: icon('close', 13),
-          ariaLabel: '关闭提醒并收入收件箱', title: '关闭；30 秒内未处理也会自动收入消息收件箱',
+          ariaLabel: '关闭提醒并收入收件箱', title: '关闭；置顶提醒 3 秒内未处理也会自动收入消息收件箱',
           onClick: () => {
             const timer = S.noticeTimers.get(key)
             if (timer) { window.clearTimeout(timer); S.noticeTimers.delete(key) }
@@ -2070,10 +2082,12 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
       const setNotice = (notice) => {
         if (noticeArchiveTimer) { window.clearTimeout(noticeArchiveTimer); noticeArchiveTimer = 0 }
         S.notice = notice
+        const priorTimer = S.noticeTimers.get('state-notice')
+        if (priorTimer) { window.clearTimeout(priorTimer); S.noticeTimers.delete('state-notice') }
         if (notice && (notice.title || notice.message)) {
           const title = String(notice.title || '系统提醒')
           const body = String(notice.message || '') + (notice.detail ? ` · ${notice.detail}` : '')
-          armNoticeArchive('state-notice', title, body, () => { S.notice = null; render(true) })
+          armNoticeArchive('state-notice', title, body, () => { S.notice = null; render(true) }, notice.tone === 'ok' ? 'ok' : notice.tone === 'bad' ? 'bad' : 'warn')
         }
         render()
       }
@@ -2204,6 +2218,7 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
               at: Date.now(),
             }
           }
+          emitForkSupervisionUi()
           if (approvalsRes.status === 200 && approvalsRes.body && approvalsRes.body.ok !== false) {
             S.approvals = {
               state: 'ready',
@@ -3966,6 +3981,28 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
         await refresh({ manual: true })
       }
 
+      function emitForkSupervisionUi() {
+        try {
+          window.dispatchEvent(new CustomEvent('fang:fork-supervision-ui', {
+            detail: {
+              collapsed: S.forkSupervisionCollapsed === true,
+              available: S.forkSupervision?.state !== 'idle',
+            },
+          }))
+        } catch { /* ignore */ }
+      }
+
+      function setForkSupervisionCollapsed(collapsed, { manual = false } = {}) {
+        if (manual === true) {
+          S.forkSupervisionAutoHideDone = true
+          const timer = S.noticeTimers.get('fork-supervision')
+          if (timer) { window.clearTimeout(timer); S.noticeTimers.delete('fork-supervision') }
+        }
+        S.forkSupervisionCollapsed = collapsed === true
+        emitForkSupervisionUi()
+        schedule(true)
+      }
+
       async function setForkSupervision(patch = {}) {
         const res = await api('/fang/api/forks/supervision', { method: 'POST', body: JSON.stringify(patch) })
         if (res.status === 200 && res.body?.ok) {
@@ -3978,6 +4015,7 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
           }
           setNotice({ tone: 'bad', title: '分身看护更新失败', message: failureHint(S.forkSupervision.error) })
         }
+        emitForkSupervisionUi()
         schedule(true)
         return res
       }
@@ -4072,6 +4110,7 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
         cloneMotherProfile, syncEssence, syncEssences, setSessionWindow, essenceRuntime,
         decideApproval,
         setForkSupervision,
+        setForkSupervisionCollapsed,
         decisionAction,
         decisionBatch,
         saveDecisionAi,
@@ -4083,12 +4122,17 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
         toggleTemporary, setView: (next) => { S.view = next; schedule(true) },
         loadForkSessions, loadMirror, mirrorAction, loadLink, probeMother, notify, announce,
         dismissToast: (toast) => dismissToast(toast, { archive: true }),
-        archiveNotice: (title, text, tone = 'warn', kind = 'notice') => archiveMessage({ tone, title, text, at: Date.now(), kind }),
+        archiveNotice: (title, text, tone = 'warn', kind = 'notice') => {
+          const timer = S.noticeTimers.get(kind)
+          if (timer) { window.clearTimeout(timer); S.noticeTimers.delete(kind) }
+          archiveMessage({ tone, title, text, at: Date.now(), kind })
+        },
         armNotice: (key, title, text, onHide) => armNoticeArchive(key, title, text, () => {
           S.hiddenNotices.add(key)
           if (typeof onHide === 'function') onHide()
           render(true)
         }),
+        armTopNotice: (key, title, text, onDismiss, tone) => armNoticeArchive(key, title, text, onDismiss, tone),
         dismissBanner: (key, title, text, tone = 'warn') => {
           const timer = S.noticeTimers.get(key)
           if (timer) { window.clearTimeout(timer); S.noticeTimers.delete(key) }
@@ -4474,7 +4518,7 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
             : null,
           button(`消息 (${S.messageInbox.length})`, {
             variant: 'quiet', size: 'sm', icon: icon('inbox', 14),
-            title: '消息收件箱：所有关闭/超时的弹窗与提醒都在这里；30 秒内自动归档',
+            title: '消息收件箱：所有关闭/超时的弹窗与提醒都在这里；置顶提醒 3 秒内自动归档',
             onClick: () => app.openMessageInbox(), fk: 'message-inbox',
           }),
           button('收件箱', {
@@ -4578,7 +4622,7 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
       })
       return [h('div', {
         class: 'notice notice--info', role: 'region', 'aria-label': '待批事项',
-        'data-zone': 'approvals', style: { padding: '8px 10px' },
+        'data-zone': 'approvals', 'data-top-notice-key': 'approvals', style: { padding: '8px 10px' },
       },
       h('div', { class: 'notice-main' },
         h('div', { class: 'notice-title' }, icon('alert', 14), `待批 ${state.items.length}`,
@@ -4630,7 +4674,7 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
       const conflicts = Number(report.conflictCount) || 0
       const copied = Number(report.copied) || 0
       const tone = report.reportOk === false || conflicts > 0 ? 'warn' : 'ok'
-      return h('div', { class: `notice notice--${tone} fang-migration-banner`, role: 'status', 'data-zone': 'migration-report-banner' },
+      return h('div', { class: `notice notice--${tone} fang-migration-banner`, role: 'status', 'data-zone': 'migration-report-banner', 'data-top-notice-key': 'banner:migration' },
         h('div', { class: 'notice-main' },
           h('div', { class: 'notice-title' }, icon(tone === 'ok' ? 'check' : 'alert', 14), title),
           h('div', { class: 'notice-text' }, text + `${report.target ? `；目标 ${report.target}` : ''}`)),
@@ -4669,7 +4713,7 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
       const title = gate ? '宿主压力已封住新任务' : '宿主压力预警'
       const text = lines.join(' ')
       app.armNotice?.('banner:host-pressure', title, text)
-      return h('div', { class: `notice notice--${tone} fang-host-pressure-banner`, role: 'status', 'data-zone': 'host-pressure-banner' },
+      return h('div', { class: `notice notice--${tone} fang-host-pressure-banner`, role: 'status', 'data-zone': 'host-pressure-banner', 'data-top-notice-key': 'banner:host-pressure' },
         h('div', { class: 'notice-main' },
           h('div', { class: 'notice-title' }, icon('alert', 15), title),
           ...lines.map((line) => h('div', { class: 'notice-text' }, line)),
@@ -4700,7 +4744,7 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
       app.armNotice?.('banner:pagefile', title, body, () => { S.pagefileBannerDismissed = true })
       const limit = Number(memory.commitLimitMB) || 0
       const free = Number(memory.commitFreeMB) || 0
-      return h('div', { class: 'notice notice--warn fang-pagefile-banner', role: 'status', 'data-zone': 'pagefile-banner' },
+      return h('div', { class: 'notice notice--warn fang-pagefile-banner', role: 'status', 'data-zone': 'pagefile-banner', 'data-top-notice-key': 'banner:pagefile' },
         h('div', { class: 'notice-main' },
           h('div', { class: 'notice-title' }, icon('alert', 15), title),
           h('div', { class: 'notice-text' },
@@ -4724,7 +4768,7 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
       const title = 'Safe Mode · 自动恢复已禁止'
       const text = `原因：${safeModeReasonText(S.safeMode.data.reason, S.safeMode.data.windowMinutes)}；Commit 余量 ≥2345 MB 时自动解除，也可强制解除。`
       app.armNotice?.('banner:safe-mode', title, text)
-      return h('div', { class: 'notice notice--warn fang-safe-banner', role: 'alert', 'data-zone': 'safe-mode-banner' },
+      return h('div', { class: 'notice notice--warn fang-safe-banner', role: 'alert', 'data-zone': 'safe-mode-banner', 'data-top-notice-key': 'banner:safe-mode' },
         h('div', { class: 'notice-main' },
           h('div', { class: 'notice-title' }, icon('alert', 15), title),
           h('div', { class: 'notice-text' }, `原因：${safeModeReasonText(S.safeMode.data.reason, S.safeMode.data.windowMinutes)}`),
@@ -4757,7 +4801,7 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
       const title = '浏览器缓存占用偏高 · 可安全回收'
       const text = `托管浏览器可重建缓存约 ${formatBytes(cacheBytes)}；只移动 Cache/Code Cache，不动 Cookies 和登录态。`
       app.armNotice?.('banner:disk-hygiene', title, text)
-      return h('div', { class: 'notice notice--warn fang-disk-banner', role: 'status', 'data-zone': 'disk-hygiene-banner' },
+      return h('div', { class: 'notice notice--warn fang-disk-banner', role: 'status', 'data-zone': 'disk-hygiene-banner', 'data-top-notice-key': 'banner:disk-hygiene' },
         h('div', { class: 'notice-main' },
           h('div', { class: 'notice-title' }, icon('alert', 14), title),
           h('div', { class: 'notice-text' }, text),
@@ -4804,7 +4848,7 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
 
       const notice = S.notice
       if (notice) {
-        nodes.push(h('div', { class: 'notice notice--' + (notice.tone === 'ok' ? 'ok' : notice.tone === 'bad' ? 'bad' : 'warn'), role: 'status' },
+        nodes.push(h('div', { class: 'notice notice--' + (notice.tone === 'ok' ? 'ok' : notice.tone === 'bad' ? 'bad' : 'warn'), role: 'status', 'data-top-notice-key': 'state-notice' },
           h('div', { class: 'notice-main' },
             h('div', { class: 'notice-title' }, notice.tone === 'ok' ? icon('check', 13) : icon('alert', 14), notice.title),
             h('div', { class: 'notice-text' }, notice.message),
@@ -6557,7 +6601,7 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
           h('div', { class: 'glass-head' },
             h('div', { class: 'glass-head-main' },
               h('div', { class: 'glass-title', id: 'fang-message-inbox-title' }, icon('inbox', 16), `消息收件箱（${rows.length}）`),
-              h('div', { class: 'glass-sub' }, '所有弹窗、提醒和消息都会在 30 秒内自动收入这里，不会长期霸占界面。')),
+              h('div', { class: 'glass-sub' }, '所有弹窗、提醒和消息都会收入这里；置顶提醒 3 秒后自动归档，不会长期霸占界面。')),
             button('', { variant: 'quiet', size: 'sm', iconOnly: true, icon: icon('close', 15), ariaLabel: '关闭', onClick: () => app.closeModal() })),
           h('div', { class: 'glass-body' }, list, footer)))
     }
@@ -6590,12 +6634,26 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
       if (!serviceEnabled(S, 'forker')) return null
       const sv = S.forkSupervision || { state: 'idle' }
       if (sv.state === 'idle') return null
+      // 默认展示 3 秒后由置顶通知控制器收起；收起后只在右下角 dock 保留一个入口。
+      if (S.forkSupervisionCollapsed === true) return null
+      const collapse = () => app.setForkSupervisionCollapsed(true, { manual: true })
+      const collapseButton = button('收起', {
+        size: 'sm', variant: 'ghost', fk: 'fork-supervision-collapse',
+        title: '收起分身看护；可从右下角「分身看护」重新展开',
+        onClick: collapse,
+      })
       if (sv.state === 'error') {
-        return h('div', { class: 'notice notice--warn', role: 'status', 'data-zone': 'fork-supervision' },
-          h('div', { class: 'notice-main' },
-            h('div', { class: 'notice-title' }, '分身看护不可用'),
-            h('div', { class: 'notice-text' }, failureHint(sv.error || 'network'))),
-          button('重试', { size: 'sm', variant: 'ghost', onClick: () => void app.refresh({ manual: true }) }))
+        const message = failureHint(sv.error || 'network')
+        return h('div', {
+          class: 'notice notice--warn fang-supervision-bar', role: 'status',
+          'data-zone': 'fork-supervision', 'data-top-notice-key': 'fork-supervision',
+          'data-top-notice-title': '分身看护不可用', 'data-top-notice-text': message,
+        },
+        h('span', { class: 'fang-supervision-title' }, '分身看护不可用'),
+        h('span', { class: 'fang-supervision-status' }, message),
+        h('div', { class: 'fang-supervision-actions' },
+          button('重试', { size: 'sm', variant: 'ghost', onClick: () => void app.refresh({ manual: true }) }),
+          collapseButton))
       }
       const data = sv.data || {}
       const eff = data.effective || {}
@@ -6607,19 +6665,83 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
         type: 'checkbox', checked: checked === true, 'data-supervision': key,
         onChange: () => void app.setForkSupervision({ [key]: !checked }),
       }), label)
-      return h('div', { class: 'notice notice--info', role: 'status', 'data-zone': 'fork-supervision', style: { padding: '8px 10px' } },
-        h('div', { class: 'notice-main', style: { width: '100%' } },
-          h('div', { class: 'notice-title' }, '分身看护'),
-          h('div', { class: 'notice-text', style: { display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'center', marginTop: 4 } },
-            toggle('autostartForks', '自动启动分身（watchdog 下次启动生效）', eff.autostartForks === true),
-            toggle('supervise', '崩溃自动重启（立即生效）', eff.supervise === true),
-            h('span', { style: { color: 'var(--f-text-3)' } },
-              `持久化：${persisted.exists ? '已保存' : '默认值'}${data.forker?.enabled === true ? ' · forker 看护中' : ''}`),
-            button('多开二次确认（仍限 1）', {
-              size: 'sm', variant: 'ghost', fk: 'multi-fork-confirm',
-              title: '记录一次显式确认并审计；生产路径仍硬限 1，不会开启第二个分身',
-              onClick: () => void app.confirmMultiFork(),
-            }))))
+      const statusText = persisted.exists ? '已保存' : '默认值'
+      const statusTitle = `持久化：${statusText}${data.forker?.enabled === true ? ' · forker 看护中' : ''}`
+      const summary = `自动启动 ${eff.autostartForks === true ? '开' : '关'} · 崩溃重启 ${eff.supervise === true ? '开' : '关'} · 持久化：${statusText}${data.forker?.enabled === true ? ' · forker 看护中' : ''}`
+      return h('div', {
+        class: 'notice notice--info fang-supervision-bar', role: 'status',
+        'data-zone': 'fork-supervision', 'data-top-notice-key': 'fork-supervision',
+        'data-top-notice-title': '分身看护', 'data-top-notice-text': summary,
+      },
+      h('span', { class: 'fang-supervision-title' }, '分身看护'),
+      toggle('autostartForks', '自动启动分身', eff.autostartForks === true, '自动启动分身：watchdog 下次启动生效'),
+      toggle('supervise', '崩溃自动重启', eff.supervise === true, '崩溃自动重启：立即生效'),
+      h('span', { class: 'fang-supervision-status', title: statusTitle }, statusText),
+      h('div', { class: 'fang-supervision-actions' },
+        button('多开确认', {
+          size: 'sm', variant: 'ghost', fk: 'multi-fork-confirm',
+          title: '多开二次确认（仍限 1）：记录一次显式确认并审计；生产路径仍硬限 1，不会开启第二个分身',
+          onClick: () => void app.confirmMultiFork(),
+        }),
+        collapseButton))
+    }
+
+    function topNoticeKey(node, index) {
+      const explicit = node.getAttribute?.('data-top-notice-key') || node.getAttribute?.('data-zone')
+      if (explicit) return String(explicit)
+      const title = node.getAttribute?.('data-top-notice-title')
+        || node.querySelector?.('.notice-title')?.textContent?.trim()
+        || `notice-${index}`
+      return `top:${String(title).replace(/\s+/g, ' ').slice(0, 80)}`
+    }
+
+    function topNoticeMeta(node, index) {
+      const key = topNoticeKey(node, index)
+      const title = String(node.getAttribute?.('data-top-notice-title')
+        || node.querySelector?.('.notice-title')?.textContent?.trim()
+        || '置顶提醒').trim()
+      const rawText = node.getAttribute?.('data-top-notice-text')
+        || Array.from(node.querySelectorAll?.('.notice-text') || []).map((el) => String(el.textContent || '').trim()).filter(Boolean).join(' · ')
+        || String(node.textContent || '').trim()
+      const tone = node.classList?.contains('notice--bad') ? 'bad'
+        : node.classList?.contains('notice--warn') ? 'warn'
+          : node.classList?.contains('notice--ok') ? 'ok' : 'info'
+      return { key, title, text: rawText.slice(0, 500), tone }
+    }
+
+    // 置顶区只保留一条最新通知；所有候选在 3 秒后收起并归档到消息收件箱。
+    function renderTopNotice(S, app) {
+      const nodes = []
+      for (const node of renderNotices(S, app)) if (node) nodes.push(node)
+      for (const node of renderApprovals(S, app)) if (node) nodes.push(node)
+      const supervision = renderForkSupervision(S, app)
+      if (supervision) nodes.push(supervision)
+      if (!nodes.length) return null
+      if (!(S.topNoticeSeq instanceof Map)) S.topNoticeSeq = new Map()
+      if (!Number.isFinite(S.topNoticeSeqNext)) S.topNoticeSeqNext = 0
+
+      const candidates = nodes.map((node, index) => {
+        const meta = topNoticeMeta(node, index)
+        if (!S.topNoticeSeq.has(meta.key)) S.topNoticeSeq.set(meta.key, ++S.topNoticeSeqNext)
+        return { ...meta, node, seq: S.topNoticeSeq.get(meta.key) }
+      })
+      const visible = candidates.filter((candidate) => !S.hiddenNotices?.has?.(candidate.key))
+      if (!visible.length) return null
+
+      for (const candidate of visible) {
+        if (S.noticeTimers?.has?.(candidate.key)) continue
+        if (candidate.key === 'fork-supervision' && S.forkSupervisionAutoHideDone === true) continue
+        const onDismiss = candidate.key === 'fork-supervision'
+          ? () => app.setForkSupervisionCollapsed(true)
+          : () => { S.hiddenNotices.add(candidate.key) }
+        app.armTopNotice?.(candidate.key, candidate.title, candidate.text, onDismiss, candidate.tone)
+      }
+
+      let chosen = visible[0]
+      for (const candidate of visible.slice(1)) {
+        if (candidate.seq > chosen.seq) chosen = candidate
+      }
+      return chosen.node
     }
 
     function renderApp(S, app) {
@@ -6630,10 +6752,8 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
         return frag
       }
       frag.append(renderHeader(S, app))
-      for (const node of renderNotices(S, app)) frag.append(node)
-      for (const node of renderApprovals(S, app)) frag.append(node)
-      const forkSupervisionNode = renderForkSupervision(S, app)
-      if (forkSupervisionNode) frag.append(forkSupervisionNode)
+      const topNoticeNode = renderTopNotice(S, app)
+      if (topNoticeNode) frag.append(topNoticeNode)
       // 决策中心已移出主面板：独立「收件箱」侧栏入口 + 右侧抽屉 / sidebar.right.pane.tab。
 
       if (S.role.value === 'mother') {
@@ -6809,16 +6929,50 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
       btn.type = 'button'
       btn.textContent = '日志'
       Object.assign(btn.style, {
-        position: 'absolute', right: '16px', bottom: '16px', zIndex: '9999',
         height: '34px', padding: '0 12px', borderRadius: '10px',
         border: '1px solid rgba(127,127,127,.4)', background: '#fff', color: '#111',
         font: '600 13px/1 system-ui, sans-serif', cursor: 'pointer', boxShadow: '0 4px 14px rgba(0,0,0,.18)',
       })
+      const dock = doc.createElement('div')
+      dock.id = 'fang-bottom-dock'
+      dock.setAttribute('data-zone', 'bottom-dock')
+      Object.assign(dock.style, {
+        position: 'absolute', right: '16px', bottom: '16px', zIndex: '9999',
+        display: 'flex', alignItems: 'center', gap: '8px', maxWidth: 'calc(100vw - 32px)',
+      })
+      const supervision = doc.createElement('button')
+      supervision.id = 'fang-fork-supervision-pill'
+      supervision.setAttribute('data-btn-id', 'SUP-01')
+      supervision.type = 'button'
+      supervision.textContent = '分身看护'
+      supervision.title = '分身看护已收起，点击展开'
+      supervision.hidden = true
+      Object.assign(supervision.style, {
+        height: '34px', padding: '0 12px', borderRadius: '10px',
+        border: '1px solid rgba(127,127,127,.4)', background: '#fff', color: '#111',
+        font: '600 13px/1 system-ui, sans-serif', cursor: 'pointer', boxShadow: '0 4px 14px rgba(0,0,0,.18)',
+      })
+      let supervisionAvailable = false
+      let supervisionCollapsed = true
+      const syncSupervisionPill = () => {
+        supervision.hidden = !(supervisionAvailable && supervisionCollapsed)
+      }
+      supervision.onclick = () => {
+        if (supervisionCollapsed) app.setForkSupervisionCollapsed?.(false, { manual: true })
+        else app.setForkSupervisionCollapsed?.(true, { manual: true })
+      }
+      const onSupervisionUi = (event) => {
+        const detail = event?.detail || {}
+        if (typeof detail.available === 'boolean') supervisionAvailable = detail.available
+        if (typeof detail.collapsed === 'boolean') supervisionCollapsed = detail.collapsed
+        syncSupervisionPill()
+      }
+      window.addEventListener('fang:fork-supervision-ui', onSupervisionUi)
       const overlay = doc.createElement('div')
       overlay.id = 'fang-diag-panel'
       overlay.hidden = true
       Object.assign(overlay.style, {
-        position: 'absolute', right: '16px', bottom: '58px', zIndex: '9999',
+        position: 'absolute', right: '16px', bottom: '62px', zIndex: '9999',
         width: 'min(520px, calc(100vw - 32px))', maxHeight: '60vh', overflow: 'auto',
         background: '#fff', color: '#111', border: '1px solid rgba(127,127,127,.35)',
         borderRadius: '12px', boxShadow: '0 12px 40px rgba(0,0,0,.25)', padding: '10px',
@@ -6892,13 +7046,18 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
       window.addEventListener('fang:diag', onDiag)
       window.addEventListener('error', onError)
       window.addEventListener('unhandledrejection', onRejection)
-      parent.append(btn, overlay)
+      dock.append(supervision, btn)
+      parent.append(dock, overlay)
+      syncSupervisionPill()
       renderLogs()
       return () => {
         window.removeEventListener('fang:diag', onDiag)
         window.removeEventListener('error', onError)
         window.removeEventListener('unhandledrejection', onRejection)
+        window.removeEventListener('fang:fork-supervision-ui', onSupervisionUi)
+        supervision.remove()
         btn.remove()
+        dock.remove()
         overlay.remove()
       }
     }

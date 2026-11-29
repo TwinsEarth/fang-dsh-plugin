@@ -7,7 +7,7 @@
 
 # 瓮城：DSH 的第一台虚拟机！
 
-> 当前发布线：**v3.10.2**（2026-11-29，fork profile scope/engines 彻底修复与浏览器多页并行版：新增 profile 兼容归一化，按实际核心 scope 映射 bundle 与 patch，丢弃未安装/engines.dsh 不兼容的第三方 bundle；`browserSingleAppWindow` 默认关闭，同一 app 窗口允许多页面并行且每页 renderer 常驻，无 pagefile 时最多 5 页，页面全部关闭 5 秒后回收整棵浏览器树。v3.10.1 的分阶段加载（30s/60s/100s，需 DSH 侧 `@twinsearth/dsh-client-modules` 支持 `stagedLoading`）、每页独立 renderer、Job 3000/6666 MB、v3.10.0 安装链修复、v3.9.10 配额分层与单 Web 锁修复、v3.9.9 安全收口、v3.9.8 fork 健康探针、v3.9.7 压力阈值、v3.9.6 多帧 zstd 修复、v3.9.5 SafeMode 永久闩锁、v3.9.4 元主配额与页面文件 advisory 保持不变。v3.8.2 改变了数据根，升级前先读
+> 当前发布线：**v3.10.3**（2026-11-29，顶部置顶通知单槽 3 秒归档与分身看护单行版：所有置顶候选 3 秒后收起并进入消息收件箱，同一时刻只显示一条最新通知；分身看护压成单行，收起后固定到右下角「日志」旁的「分身看护」入口。v3.10.2 的 fork profile scope/engines 归一化、浏览器同窗多页并行与无 pagefile 5 页上限保持不变。升级前先读
 > [v3.8.2 数据根迁移](#升级到-v382数据根迁移必读) 与 [安装/升级向导](docs/INSTALL.md)。
 
 > Dsh-瓮城，诞生于一群热爱折腾、也被折腾过无数次的极客之手。

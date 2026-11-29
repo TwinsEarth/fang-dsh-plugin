@@ -8,6 +8,7 @@
 
 | 版本 | 主题 | 发布记录 | 审计 |
 |---|---|---|---|
+| v3.10.3 | 顶部置顶通知单槽 3 秒归档；分身看护单行并收起为右下角「日志」旁入口 | [RELEASE-v3.10.3](RELEASE-v3.10.3.md) | [AUDIT-v3.10.3](AUDIT-v3.10.3.md) |
 | v3.10.2 | fork profile scope/engines 归一化：按实际核心映射 bundle/patch、丢弃未安装与 engines 不兼容包；浏览器同窗多页并行、无 pagefile 5 页上限 | [RELEASE-v3.10.2](RELEASE-v3.10.2.md) | [AUDIT-v3.10.2](AUDIT-v3.10.2.md) |
 | v3.10.1 | 客户端加载与浏览器回收：分阶段加载配置、每页独立 renderer 与页关闭回收、Job 内存阈值 3000/6666 | [RELEASE-v3.10.1](RELEASE-v3.10.1.md) | [AUDIT-v3.10.1](AUDIT-v3.10.1.md) |
 | v3.10.0 | 安装链修复：移除 pnpm 11 下会被拦截的 `postinstall`，清理脚本改到 `prepack`，升级不再触发 `approve-builds` / 卸载重装 | [RELEASE-v3.10.0](RELEASE-v3.10.0.md) | [AUDIT-v3.10.0](AUDIT-v3.10.0.md) |
