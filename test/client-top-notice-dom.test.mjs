@@ -55,7 +55,7 @@ if (!JSDOM) {
         return jsonResponse({
           ok: true,
           role: 'mother',
-          version: '3.10.3-test',
+          version: '3.10.4-test',
           services: { forker: true, approver: true },
           tasks: { ready: 0, max: 1, list: [] },
           sessions: { total: 0 },

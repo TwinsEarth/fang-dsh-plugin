@@ -1,3 +1,28 @@
+## v3.10.4（2026-11-30）
+**主题：Host CDP 空值防崩溃 + 分身会话压缩日志体积 MB 显示**
+
+### 修复
+- `cdpTargets()` 在 CDP HTTP 非成功、响应不是数组、fetch 异常或超时时返回 `null`；`sampleManagedBrowser()`、`flushManagedBrowser()`、`setManagedBrowserLifecycle()` 现在均先处理空值并返回 `browser-cdp-unavailable`，不再因读取 `null.length` 让 DSH Host exit 1。
+- 空数组继续保持原有 `no-page` / `browser-cdp-no-page` 语义，不把“CDP 不可用”和“没有页面”混为一谈。
+- `listForkSessions()` 的 API 映射保留扫描器已经取得的 `bytes`；分身会话每行新增 `.fork-session-size`，固定按 `bytes / 1048576` 以 MB 显示并保留两位小数。
+- 新增 CDP 空值、真实会话文件字节数与 MB DOM 回归；`docs/ERROR-BOOK.md` 登记 EB-25 / EB-26。
+
+### 门禁（发布前必填，来自 dist/preflight.json）
+- 全量 preflight --e2e：**GREEN**（2026-11-29T22:45:41Z）
+- 全量测试：1656 pass / 0 fail / 3 skip（588.7s）
+- e2e：125/125（44.0s）
+- 路由契约：129（allowlist）；crash-safety：10 项全通过；main-city source/package/publish：A、0 blocker
+- 构建产物：`dsh-fang-3.10.4.tgz`，962372 bytes，212 entries，SHA-256 `2db57eb1d0d57f3a254b8c0e82144398ae426add2b186bcec69fe6c88dfc2f45`
+
+### 边界（本版明确不做的事）
+- 体积指该会话 `session.v4.jsonl.zstd` 压缩日志文件的磁盘字节数，不是解压后正文大小，也不是整个分身 home / workspace 的总占用。
+- CDP 不可用时只安全降级并等待后续采样，不假装浏览器已恢复，也不改变现有浏览器关闭与内存守卫策略。
+- API 只新增向后兼容的 `bytes` 字段；不改变会话扫描顺序、标题提取、归档/置顶状态或公开插件契约。
+- 桌面 profile 需升级并重启 DSH 后加载新 server/client half。
+
+### 回滚锚点
+- 上一代：`v3.10.3` / `Fang-v3.10.3` 交付目录；代码可 `git revert` 本版提交，安装态按既有停宿主流程回退到 3.10.3。
+
 ## v3.10.3（2026-11-29）
 **主题：顶部置顶通知单槽 3 秒归档 + 分身看护单行与右下角收起**
 

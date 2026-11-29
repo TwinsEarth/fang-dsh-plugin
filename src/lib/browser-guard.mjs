@@ -565,6 +565,7 @@ async function browserCloseCdp(port) {
 /** Best-effort page flush before force-close; server-side session persistence is authoritative. */
 export async function flushManagedBrowser(port) {
   const targets = await cdpTargets(port)
+  if (targets === null) return { ok: false, error: 'browser-cdp-unavailable' }
   if (!targets.length) return { ok: false, error: 'no-page' }
   const target = targets[0]
   await cdpEvaluate(target.webSocketDebuggerUrl, `(() => {
@@ -582,6 +583,7 @@ export async function flushManagedBrowser(port) {
 export async function setManagedBrowserLifecycle(port, state) {
   const normalized = state === 'frozen' ? 'frozen' : 'active'
   const targets = await cdpTargets(port)
+  if (targets === null) return { ok: false, state: normalized, error: 'browser-cdp-unavailable' }
   if (!targets.length) return { ok: false, state: normalized, error: 'no-page' }
   const target = targets.find((item) => item.url?.startsWith('http://127.0.0.1:')) ?? targets[0]
   await cdpCommand(target.webSocketDebuggerUrl, 'Page.enable', {}, 1500)
@@ -592,6 +594,7 @@ export async function setManagedBrowserLifecycle(port, state) {
 
 export async function sampleManagedBrowser(port) {
   const targets = await cdpTargets(port)
+  if (targets === null) return { ok: false, error: 'browser-cdp-unavailable' }
   if (!targets.length) return { ok: false, error: 'browser-cdp-no-page' }
   const target = targets.find((item) => item.url?.startsWith('http://127.0.0.1:')) ?? targets[0]
   const value = await cdpEvaluate(target.webSocketDebuggerUrl, `(() => {

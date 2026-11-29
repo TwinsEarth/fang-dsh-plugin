@@ -2165,6 +2165,8 @@ test('orchestrator: listForkSessions reads the fork-owned session log and extrac
   assert.equal(target.titleSource, 'session/title')
   assert.match(target.preview, /分身内首条消息/)
   assert.equal(target.workspaceTitle, 'ForkWS')
+  assert.equal(target.bytes, fs.statSync(path.join(logDir, 'session.v4.jsonl.zstd')).size, 'API must expose the compressed session log bytes')
+  assert.ok(target.bytes > 0)
   assert.equal((await svc.listForkSessions('task_nope')).error, 'unknown-task')
   cleanup(ctx, dataRoot)
 })

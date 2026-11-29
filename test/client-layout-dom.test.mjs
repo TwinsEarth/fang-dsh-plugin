@@ -45,7 +45,7 @@ const tasks = Array.from({ length: 24 }, (_, i) => ({
   collaborators: [], seed: null, importedSession: null, archivedAt: null, archiveRemote: null,
 }))
 
-function makeHarness(taskList = tasks) {
+function makeHarness(taskList = tasks, forkSessionItems = []) {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/', runScripts: 'dangerously', pretendToBeVisual: true })
   const { window } = dom
   window.TextDecoder = TextDecoder
@@ -59,7 +59,7 @@ function makeHarness(taskList = tasks) {
     if (u.includes('/fang/api/status')) return jsonResponse({ ok: true, version: '3.5.3', role: 'mother', profileTag: 'test',
       tasks: { ready: 24, total: 24, max: 8, list: [], capacity: { slots: 7, limit: 5, used: 5 } },
       forks: { total: 24, running: 24, max: 8, list: [] }, mother: { profile: 'desktop' } })
-    if (u.includes('/fang/api/tasks/sessions')) return jsonResponse({ ok: true, sessions: [], total: 0, degraded: [] })
+    if (u.includes('/fang/api/tasks/sessions')) return jsonResponse({ ok: true, sessions: forkSessionItems, total: forkSessionItems.length, degraded: [] })
     if (u.includes('/fang/api/tasks')) return jsonResponse({ ok: true, tasks: taskList })
     if (u.includes('/fang/api/essence/list')) return jsonResponse({ ok: true, officialId: essences[0].id, defaultId: essences[0].id, essences, staleCount: 0 })
     if (u.includes('/fang/api/sessions')) return jsonResponse({ ok: true, sessions: [], total: 0, degraded: [] })
@@ -242,6 +242,23 @@ test('client v3.8.5: task list cache caps at 200 rows before render', async () =
   await waitFor(() => host.querySelectorAll('.fork-card').length > 0)
   assert.equal(host.querySelectorAll('.fork-card').length, 200, 'only the capped 200 tasks are rendered')
   harness.window.close()
+})
+
+test('client fork sessions: compressed session size is rendered in MB', async () => {
+  const harness = makeHarness([tasks[0]], [{
+    sessionId: 'session-mb', title: 'MB 体积回归', preview: '', updatedAt: now,
+    workspaceTitle: 'workspace', archived: false, pinned: false, bytes: 1572864,
+  }])
+  const { host } = mountConsole(harness)
+  try {
+    const toggle = await waitFor(() => host.querySelector('[data-fk="fork-sessions:task_0"]'))
+    toggle.click()
+    const size = await waitFor(() => host.querySelector('.fork-session-size'))
+    assert.equal(size.textContent, '1.50 MB')
+    assert.equal(size.getAttribute('data-bytes'), '1572864')
+  } finally {
+    harness.window.close()
+  }
 })
 
 }

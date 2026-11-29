@@ -5500,6 +5500,12 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
       return `${(bytes / 1024 / 1024).toFixed(1)} MB`
     }
 
+    function formatSessionMB(value) {
+      const bytes = Number(value)
+      if (!Number.isFinite(bytes) || bytes < 0) return '—'
+      return `${(bytes / 1048576).toFixed(2)} MB`
+    }
+
     function renderCdpTrends(task) {
       const browser = task?.browser
       if (!browser || String(task?.status ?? '') === 'archived') return null
@@ -5816,7 +5822,9 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
         const info = sessionTitleInfo(session)
         wrap.append(h('div', { class: 'fork-session' },
           h('span', { class: 'fork-session-title' }, sessionDisplayText(session)),
-          h('span', { class: 'fork-session-meta' }, '更新 ' + fmtShortClock(session.updatedAt)),
+          h('span', { class: 'fork-session-meta' },
+            h('span', { class: 'fork-session-size', 'data-bytes': String(session.bytes) }, formatSessionMB(session.bytes)),
+            ' · 更新 ' + fmtShortClock(session.updatedAt)),
           button('打开', {
             size: 'sm', variant: 'quiet', icon: icon('external', 11), iconAfter: true,
             title: `打开分身 ${task.title || task.taskId}（会话在分身 Web UI 内打开）`,

@@ -4748,6 +4748,7 @@ export function apply(ctx, config) {
           titleSource: titleSource ?? 'workspace',
           preview,
           updatedAt: row.updatedAt,
+          bytes: row.bytes,
           workspaceTitle: workspace ? workspace.title : row.workspaceId,
           archived: row.archived,
           pinned: row.pinned,

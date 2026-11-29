@@ -462,3 +462,35 @@ client half 不加载，侧栏与主面板整体不出现（见 `docs/CHANGELOG.
 5. 页面文件变更按 G2 处理，必须有用户明确授权、回滚方案和重启验证；不得静默改系统配置。
 
 **教训**：没有页面文件时，Windows 的 Commit 上限就是物理内存；内存压力首先表现为“文件读不出来”，不是漂亮的 OOM 提示。看门狗只能在插件加载后生效，救不了加载前的 Host；客户端按钮报错也不能拿来解释 Host 崩溃。
+
+---
+
+## EB-25 · 2026-11-30 · CDP 目标列表为 null 时读取 length，打穿 DSH Host
+
+**现象**：`crash-2026-11-29T16-12-15-356Z-host.log` 记录 Host 在 running 阶段 exit 1，首个致命异常为 `TypeError: Cannot read properties of null (reading 'length')`，堆栈是 `memoryWatchdogTick → browserWatchdogTick → sampleManagedBrowser`。
+
+**根因**：`cdpTargets()` 在 CDP HTTP 非成功、响应不是数组、fetch 异常或超时时返回 `null`；`sampleManagedBrowser()` 直接读取 `targets.length`，把一次可降级的采样失败变成未捕获异常。`flushManagedBrowser()` 与 `setManagedBrowserLifecycle()` 存在同一空值机制。
+
+**证据**：原日志命中 `src/lib/browser-guard.mjs:595`；未修复基线测试在 HTTP 503 下于 `flushManagedBrowser` 抛出同一 `TypeError`。修复后 `test/browser-guard.test.mjs` 13/13 通过，覆盖 HTTP 非成功、非数组响应、网络异常和正常空数组。
+
+**防线**：三个入口均在读取长度前显式处理 `targets === null`，返回 `browser-cdp-unavailable`；空数组仍保持原有 `no-page` / `browser-cdp-no-page` 语义，不合并两种状态。看门狗可记录采样失败并进入下一轮，而不是让 Host 退出。
+
+**状态**：代码与针对性回归已完成；尚未部署、重启、提交或发布。
+
+**教训**：内部 helper 的 nullable 返回类型是全调用点契约，不能只修日志命中的一个入口，也不能把 `null` 改成 `[]` 来掩盖“CDP 不可用”和“没有页面”的区别。
+
+---
+
+## EB-26 · 2026-11-30 · 分身会话已有字节数却被 API 丢弃，面板没有 MB 体积
+
+**现象**：Fang 面板「分身会话」只显示标题、更新时间和打开按钮，看不到会话体积。
+
+**根因**：`scanSessionDirs()` 已通过 `stat.size` 返回压缩会话日志的 `bytes`，但 `listForkSessions()` 的响应映射没有携带该字段；`renderForkSessions()` 同时没有体积节点。不是 CSS 遮挡，也不能只改前端。
+
+**证据**：未修复基线中，真实临时会话日志为 303 bytes，而 API 返回 `bytes=undefined`；DOM 回归等待 `.fork-session-size` 超时。修复后 API 返回真实字节数，1572864 bytes 在 DOM 中显示为 `1.50 MB`；对应两项测试均通过。
+
+**防线**：API 保留原始 `bytes`；前端固定按 `bytes / 1048576` 转为 MB，保留两位小数，0 bytes 也可显示为 `0.00 MB`，不混用 B/KB 自动单位。后端真实文件大小断言与前端 DOM 断言必须同时存在。
+
+**状态**：代码与针对性回归已完成；尚未部署、重启、提交或发布。
+
+**教训**：UI 缺字段时必须沿“磁盘数据 → 扫描器 → API 映射 → 前端渲染”逐段核实；只补一个格式化函数无法显示被后端丢弃的数据。
