@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// v3.10.5：没有可托管的 Chromium 时，用系统默认浏览器打开（macOS 即 Safari）。
+// v3.10.6：没有可托管的 Chromium 时，用系统默认浏览器打开（macOS 即 Safari）。
 // 这里只测纯函数与注入式 spawn，不真的拉起浏览器。
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'

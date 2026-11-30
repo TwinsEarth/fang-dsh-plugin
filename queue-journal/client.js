@@ -6,7 +6,7 @@
 //   1) journal key 不再塌缩到 "/"：优先 slot 的 SessionId，其次页面探测，
 //      最后退化为「本页实例键」（写进 sessionStorage，跨刷新稳定），绝不共用 "/"；
 //   2) 队列变化即写：MutationObserver 盯 [data-queue-dock] + 15s 兜底 + 关闭前 flush；
-//   3) 恢复 UI 只保留「恢复草稿/队列/清除」；v3.10.5 起输入框下方不再显示「历史 N」按钮，
+//   3) 恢复 UI 只保留「恢复草稿/队列/清除」；v3.10.6 起输入框下方不再显示「历史 N」按钮，
 //      append-only 历史仍由服务端保留，供 /fang/api/composer/journal/history 手动兜底；
 //   4) 写入后回读校验：发现乱码（"????" 且原文含非 ASCII）会标记并重试一次；
 //   5) 服务端有 /fang/api/composer/journal/history，按会话过滤。
@@ -258,7 +258,7 @@ window.__ModuleLoader__.load({
       const queue = Array.isArray(entry?.queue) ? entry.queue : []
       const hasEntry = Boolean(entry && (entry.draft || queue.length))
 
-      // v3.10.5：输入框下方不再出现「历史 N」按钮——只有真正有草稿/排队时才显示这条恢复条。
+      // v3.10.6：输入框下方不再出现「历史 N」按钮——只有真正有草稿/排队时才显示这条恢复条。
       if (!hasEntry) return null
 
       const restoreItems = async (items, draft) => {

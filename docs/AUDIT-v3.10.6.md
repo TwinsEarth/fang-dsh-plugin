@@ -1,9 +1,11 @@
-# AUDIT v3.10.5
+# AUDIT v3.10.6
 
 - 日期：2026-11-30
 - 基线：v3.10.4（`fc05d99`）
-- 目标：v3.10.5
+- 目标：v3.10.6
 - 执行环境：macOS（Mac mini，Bash / Node `node --test`）
+
+> **版本号说明**：原计划的 `3.10.5` 在 npmjs 上因残留 staged 记录损坏（版本元数据存在但 tarball 404，内容为 424 文件整仓包），按 npm 规则不可复用；本次以 `3.10.6` 发布，代码与门禁内容与 3.10.5 工作树一致。
 
 ## 范围（本版改了什么，逐项可核对）
 
@@ -14,7 +16,7 @@
 - `queue-journal/client.js`：删除「历史 N」按钮、`showHistory` 快照面板、`journalHistory()` 拉取、`history` 状态、`snapshotLabel()`；`if (!hasEntry) return null` 收紧渲染条件；`QUEUE_ACTION_LABELS` 移除 `历史 \d+`；文件头说明同步。
 - `src/plugins/forker.mjs`：`stalePidMatchesRecord()` 增加 POSIX `ps -p <pid> -o command=` 分支；`killTree()` 在 POSIX 且无 child 句柄时按指纹核对后 `SIGTERM`（指纹不符仍放过）。
 - 测试：新增 `test/browser-system-fallback.test.mjs`（7）、`test/queue-journal-no-history-button.test.mjs`（3）；重写 `test/browser-open-refusal.test.mjs`（4，保留「关闭托管 = 显式错误」「客户端永不 `window.open`」两条底线，同时覆盖 external 语义）。
-- 版本与文档：`package.json` / `package-lock.json` / `src/kernel/types.mjs` 统一 `3.10.5`；新增 `docs/BROWSER-OPEN-POLICY.md`、`docs/RELEASE-v3.10.5.md`、本文件；更新 `docs/CHANGELOG.md`、`docs/RELEASES.md`、`docs/ERROR-BOOK.md`（EB-27/28/29）。
+- 版本与文档：`package.json` / `package-lock.json` / `src/kernel/types.mjs` 统一 `3.10.6`；新增 `docs/BROWSER-OPEN-POLICY.md`、`docs/RELEASE-v3.10.6.md`、本文件；更新 `docs/CHANGELOG.md`、`docs/RELEASES.md`、`docs/ERROR-BOOK.md`（EB-27/28/29）。
 
 ## 根因（为什么之前必然拒绝）
 
@@ -41,8 +43,8 @@
 - 全量测试：**1657 pass / 0 fail / 13 skip**（`dist/preflight-tests.log`，206.5s；`npm test` 单独跑同样 1657/0/13，206.7s）
 - e2e：**125/125**（`dist/preflight-e2e.log`，5.8s）——必须先 `DSH_CLI_PATH=/Users/fang/.local/bin/dsh`，否则 e2e 以 `SKIP: dsh CLI not found` 退出 2
 - 路由契约：129（allowlist，findings=0）；crash-safety：10/10；main-city source gate：A、0 blocker
-- 构建：`dist/dsh-fang-3.10.5.tgz`，992850 bytes，212 entries，SHA-256 `770464b190c21c8eb94f5e04d856f3bcfbfd32c710dae38fa35cc2e1c6311a6e`（`dist/manifest.json` 一致，`.sha256` sidecar 校验 match）
-- 既存失败说明：本版第一次全量跑时 `test/kernel.test.mjs`、`test/plugins-shape.test.mjs`、`test/role-extensions.test.mjs` 因硬编码 `3.10.4` 而红，已随版本收口改为 `3.10.5`；`test/forker.test.mjs` 的 stale-PID 用例原在 macOS 红且挂住进程，已由 EB-29 修复转绿。
+- 构建：`dist/dsh-fang-3.10.6.tgz`，992887 bytes，212 entries，SHA-256 `82696a4888bdf87ea9fc953897025f23b80d43189cfc251617e5a2d8ef80e191`（`dist/manifest.json` 一致，`.sha256` sidecar 校验 match）
+- 既存失败说明：本版第一次全量跑时 `test/kernel.test.mjs`、`test/plugins-shape.test.mjs`、`test/role-extensions.test.mjs` 因硬编码 `3.10.4` 而红，已随版本收口改为 `3.10.6`；`test/forker.test.mjs` 的 stale-PID 用例原在 macOS 红且挂住进程，已由 EB-29 修复转绿。
 
 ## 风险与边界
 

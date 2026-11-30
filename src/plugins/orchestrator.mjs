@@ -2063,7 +2063,7 @@ export function apply(ctx, config) {
     }
     const exe = findBrowserPath(cfg.browserPath)
     if (!exe) {
-      // v3.10.5：macOS 出厂只有 Safari（没有 CDP），Windows 也可能被精简掉 Edge。
+      // v3.10.6：macOS 出厂只有 Safari（没有 CDP），Windows 也可能被精简掉 Edge。
       // 找不到可托管的 Chromium 时，允许一次显式的「系统默认浏览器」打开；
       // 这条路没有 PID、没有 CDP、也没有内存看门狗，必须如实标成 external。
       if (cfg.browserSystemFallback === false) return { ok: false, error: 'browser-unavailable', managed: false, url }
@@ -7216,7 +7216,7 @@ export function apply(ctx, config) {
       if (browser.ok !== true) {
         return { ok: false, error: browser.error ?? 'browser-open-failed', browserError: browser.error ?? 'browser-open-failed', managed: false, essenceId: id }
       }
-      // v3.10.5：系统默认浏览器（macOS 的 Safari）没有 PID/CDP，如实标 external。
+      // v3.10.6：系统默认浏览器（macOS 的 Safari）没有 PID/CDP，如实标 external。
       if (browser.external === true || browser.managed === false) {
         return { ok: true, essenceId: id, url: out.url, port: out.port ?? null, managed: false, external: true, mode: 'system', browserLabel: browser.browserLabel ?? '系统默认浏览器' }
       }
@@ -8349,7 +8349,7 @@ export function apply(ctx, config) {
           const browser = await service.openManagedBrowser(taskId, out.url, {
             confirmLargeSession: body?.confirmLargeSession === true,
           })
-          // v3.10.5：托管成功走 managed:true；系统默认浏览器回退走 managed:false + external:true，
+          // v3.10.6：托管成功走 managed:true；系统默认浏览器回退走 managed:false + external:true，
           // 两者都是 200，客户端据 managed/external 决定提示文案，不再把回退当失败。
           if (browser?.ok === true) return json(res, 200, { ...out, ...browser, managed: browser.managed === true, external: browser.external === true })
           const error = browser?.error ?? 'browser-unavailable'

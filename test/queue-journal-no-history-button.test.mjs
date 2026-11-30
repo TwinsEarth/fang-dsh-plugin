@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// v3.10.5：输入框下方不再出现「历史 N」按钮（快照面板一并移除）。
+// v3.10.6：输入框下方不再出现「历史 N」按钮（快照面板一并移除）。
 // 服务端 append-only 历史与 /fang/api/composer/journal/history 保留，只撤掉 UI 入口。
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

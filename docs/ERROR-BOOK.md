@@ -547,6 +547,6 @@ client half 不加载，侧栏与主面板整体不出现（见 `docs/CHANGELOG.
 
 **防线**：e2e 与任何“跑完就该退出”的验收脚本必须在清理后显式退出，不能依赖句柄自然释放；另需 `DSH_CLI_PATH` 指向真实 CLI（macOS 在 `~/.local/bin/dsh`），否则脚本会以 `SKIP: dsh CLI not found`（退出码 2）静默跳过。
 
-**状态**：已修复并随 v3.10.5 通过 preflight GREEN；未发布。
+**状态**：已修复并随 v3.10.6 通过 preflight GREEN；未发布。
 
 **教训**：「测试全绿」不等于「测试进程退出」；验收脚本的退出码本身也是证据的一部分。

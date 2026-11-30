@@ -1,5 +1,7 @@
-## v3.10.5（2026-11-30）
+## v3.10.6（2026-11-30）
 **主题：macOS/Safari 系统默认浏览器回退（不再拒绝打开）+ 输入框下方撤掉「历史」按钮 + macOS 孤儿分身可回收**
+
+> **发布注记**：`3.10.5` 在 npmjs 上因残留 staged 记录进入半发布状态（版本元数据存在、tarball 404，且其内容是从仓库根打包的 424 文件包，不是审计过的 212 文件产物）。按 npm 规则该版本号不可复用，本版实际以 `3.10.6` 发布；`3.10.5` 保持弃用，`latest` 已回退到 `3.10.4` 后再推进。
 
 ### 修复
 - **macOS 现在能打开分身与元主 Web**：`findBrowserPath()` 原先只扫 Windows 的 Edge/Chrome 路径，macOS 必然返回空 → `launchTaskBrowser()` 返回 `browser-unavailable` → `/fang/api/tasks/open` 503 → 客户端命中「绝不回退外部浏览器」分支，报「没有可用的托管浏览器（Edge/Chrome）」「已拒绝用外部浏览器打开分身」。现按平台给出候选（macOS：Chrome/Edge/Chromium/Brave；Linux：google-chrome/chromium 等），找不到时才走显式的系统默认浏览器通道。
@@ -14,7 +16,7 @@
 - preflight --e2e：**GREEN**（2026-11-30T03:06:25Z，macOS）
 - 全量测试：1657 pass / 0 fail / 13 skip（206.5s）
 - e2e：125/125（5.8s）；路由契约：129（allowlist，findings=0）；crash-safety：10/10；main-city source：A、0 blocker
-- 构建产物：`dsh-fang-3.10.5.tgz`，992850 bytes，212 entries，SHA-256 `770464b190c21c8eb94f5e04d856f3bcfbfd32c710dae38fa35cc2e1c6311a6e`
+- 构建产物：`dsh-fang-3.10.6.tgz`，992887 bytes，212 entries，SHA-256 `82696a4888bdf87ea9fc953897025f23b80d43189cfc251617e5a2d8ef80e191`
 - 策略矩阵与配置说明见 `BROWSER-OPEN-POLICY.md`；本轮未打 tag、未推送、未发布。
 
 ### 边界（本版明确不做的事）

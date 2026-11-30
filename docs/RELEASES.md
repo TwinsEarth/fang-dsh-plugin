@@ -8,7 +8,7 @@
 
 | 版本 | 主题 | 发布记录 | 审计 |
 |---|---|---|---|
-| v3.10.5 | macOS/Safari 打开回退：无托管 Chromium 时改用系统默认浏览器，external 不污染托管统计；撤掉输入框下方「历史 N」按钮；macOS 孤儿分身按 `ps` 指纹回收 | [RELEASE-v3.10.5](RELEASE-v3.10.5.md) | [AUDIT-v3.10.5](AUDIT-v3.10.5.md) |
+| v3.10.6 | macOS/Safari 打开回退：无托管 Chromium 时改用系统默认浏览器，external 不污染托管统计；撤掉输入框下方「历史 N」按钮；macOS 孤儿分身按 `ps` 指纹回收 | [RELEASE-v3.10.6](RELEASE-v3.10.6.md) | [AUDIT-v3.10.6](AUDIT-v3.10.6.md) |
 | v3.10.4 | Host CDP 空值防护：采样/flush/生命周期入口安全降级；分身会话返回压缩日志字节数并以 MB 显示 | [RELEASE-v3.10.4](RELEASE-v3.10.4.md) | [AUDIT-v3.10.4](AUDIT-v3.10.4.md) |
 | v3.10.3 | 顶部置顶通知单槽 3 秒归档；分身看护单行并收起为右下角「日志」旁入口 | [RELEASE-v3.10.3](RELEASE-v3.10.3.md) | [AUDIT-v3.10.3](AUDIT-v3.10.3.md) |
 | v3.10.2 | fork profile scope/engines 归一化：按实际核心映射 bundle/patch、丢弃未安装与 engines 不兼容包；浏览器同窗多页并行、无 pagefile 5 页上限 | [RELEASE-v3.10.2](RELEASE-v3.10.2.md) | [AUDIT-v3.10.2](AUDIT-v3.10.2.md) |

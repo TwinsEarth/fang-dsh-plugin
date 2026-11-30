@@ -1127,7 +1127,7 @@ export function apply(ctx, config) {
    * Fail-closed: unreadable/empty row means "do not kill".
    *
    * Windows reads the CommandLine via CIM; macOS/Linux use `ps -p <pid> -o command=`
-   * (v3.10.5: without the POSIX branch every stale reclaim on macOS silently
+   * (v3.10.6: without the POSIX branch every stale reclaim on macOS silently
    * reported killed:false and left orphan forks running).
    */
   const stalePidMatchesRecord = (rec) => {
@@ -1196,7 +1196,7 @@ export function apply(ctx, config) {
       }
     }
     if (process.platform !== 'win32' && pid && !rec?.child) {
-      // v3.10.5: stale registry row on macOS/Linux — same fail-closed fingerprint,
+      // v3.10.6: stale registry row on macOS/Linux — same fail-closed fingerprint,
       // then a direct SIGTERM (there is no taskkill tree here).
       if (!identityVerified && !stalePidMatchesRecord(rec)) return false
       try {

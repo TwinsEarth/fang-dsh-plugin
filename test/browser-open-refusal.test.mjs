@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// v3.10.5：托管浏览器优先，没有可托管的 Chromium 时回退「系统默认浏览器」（macOS 即 Safari）。
+// v3.10.6：托管浏览器优先，没有可托管的 Chromium 时回退「系统默认浏览器」（macOS 即 Safari）。
 // 本文件锁住两条底线：① 关闭 managedBrowser 仍是显式错误；② 客户端永不 window.open 裸 URL。
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

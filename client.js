@@ -3560,7 +3560,7 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
             void refresh()
             return
           }
-          // v3.10.5：没有可托管的 Chromium 时由服务端走系统默认浏览器（macOS 即 Safari）。
+          // v3.10.6：没有可托管的 Chromium 时由服务端走系统默认浏览器（macOS 即 Safari）。
           // 这条路径没有 PID/CDP，明确告知用户它不受看门狗管理，而不是伪装成受控窗口。
           if (result.body?.external === true) {
             notify('ok', '已在系统默认浏览器中打开分身', `${result.body.browserLabel || '系统默认浏览器（macOS 即 Safari）'}；该页面不受瓮城内存看门狗管理。`)
