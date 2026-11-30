@@ -1,5 +1,28 @@
+## v3.10.8（2026-11-30）
+**主题：修复 macOS 构建 tarball 的 AppleDouble 污染；3.10.6 / 3.10.7 弃用，改用 3.10.8**
+
+### 修复
+- `tools/release/build.mjs` 创建 tarball 时设置 `COPYFILE_DISABLE=1`，阻止 macOS `tar` 把 `com.apple.provenance` 等扩展属性写成 AppleDouble `._*` 条目。
+- 发布门禁不再用 `tar -tzf` 统计成员：macOS `bsdtar -t` 会隐藏 AppleDouble，导致 424 条目被误读成 212。改为直接解析 gzip 后的 tar 头，跳过 PAX/GNU 扩展头，按 npm 安装器看到的真实成员校验；发现 `._*` / `.DS_Store` 直接失败。
+- `fangctl appledouble` 保留：用于已安装 profile 的存量残留只读检查与隔离修复，不替代构建门禁。
+
+### 发布注记
+- 3.10.6 / 3.10.7 的 npm tarball 实际为 **424 entries / 212 个 `._*`**，包含 `locale/._en.json`；npm 的 `fileCount=424` 是真实值，不是 ghost 元数据。3.10.7 的 GitHub Release 主包资产同样受影响。
+- 3.10.8 的 tarball 已实测 212 entries / 0 sidecars；具体大小与 SHA-256 见 `dist/manifest.json` 与 `RELEASE-v3.10.8.md`。
+- 3.10.6 / 3.10.7 在 npm 上标记 deprecated，升级目标为 3.10.8；GitHub `v3.10.7` tag 保留为历史，不再作为可用安装源。
+
+### 门禁（发布前必填，来自 dist/preflight.json）
+- preflight --e2e、全量测试、e2e、allow-list、crash-safety、main-city 结果见 `RELEASE-v3.10.8.md` / `AUDIT-v3.10.8.md`；最终构建以 `dist/manifest.json` 为准。
+
+### 边界
+- 不改浏览器、分身、队列、插件加载等运行时逻辑。
+- 不删除任何已安装 profile 中的 `._*`；`--fix` 只隔离。
+- 不重写 3.10.7 历史 tag；3.10.8 是修复版，3.10.7 弃用。
+
 ## v3.10.7（2026-11-30）
 **主题：`fangctl appledouble` 只读检查 / 隔离修复 macOS `._*` 残留**
+
+> **发布注记（3.10.8 复核）**：本版 tarball 实际含 212 个 AppleDouble，共 424 entries；`locale/._en.json` 仍在包内。`tar -tzf` 在 macOS 上隐藏这些条目，导致发布记录误写为 212 entries。3.10.7 已弃用，安装请使用 3.10.8；根因与修复见 EB-32。
 
 ### 新增
 - `fangctl appledouble`（别名 `apple-double`）：默认只读扫描 profile 内 `@twinsearth/*`、`@local/*` 已安装包中的 `._*` 与 `.DS_Store`，发现残留时打印相对路径并以退出码 1 结束；`--check` 与默认行为一致，`--json` 输出机读结果。

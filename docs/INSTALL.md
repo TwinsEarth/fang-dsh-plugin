@@ -73,6 +73,8 @@ node tools/release/deploy-profile.mjs --source dist/npm/package --profile C:\Use
 
 从 macOS 目录复制到 Windows 的插件目录，可能留下 AppleDouble 文件（`._*`）或 `.DS_Store`。DSH 会扫描 `locale/*.json`，`locale/._en.json` 会让插件元信息整体报错。
 
+> **版本提示**：3.10.6 / 3.10.7 的 npm tarball 实际含 212 个 AppleDouble（424 entries），安装后就会触发该错误；3.10.8 起构建已设置 `COPYFILE_DISABLE=1`，tarball 为 212 entries / 0 sidecars。请优先升级 3.10.8；下面的 `fangctl appledouble` 用于清理旧 profile 的存量残留。
+
 只读检查（不修改任何文件）：
 
 ```powershell
