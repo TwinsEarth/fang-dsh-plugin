@@ -69,7 +69,25 @@ node tools/release/deploy-profile.mjs --source dist/npm/package --profile C:\Use
 3. 抽查 `D:\ToFuture\FangData\mirror\<profile>\tasks.json`、`forks\`、`sessions\` 是否落在规范根。
 4. 若启动失败：先保留现场，不要删除 `.dsh`、AppData 或 updater；按 `docs/CRASH-SAFETY.md` 的 Safe Mode 流程处理。
 
-## 6. 回滚
+## 6. macOS 元数据残留（`._*`）
+
+从 macOS 目录复制到 Windows 的插件目录，可能留下 AppleDouble 文件（`._*`）或 `.DS_Store`。DSH 会扫描 `locale/*.json`，`locale/._en.json` 会让插件元信息整体报错。
+
+只读检查（不修改任何文件）：
+
+```powershell
+node tools/fangctl.mjs appledouble --profile desktop
+```
+
+修复（按相对路径移入隔离区，可回滚）：
+
+```powershell
+node tools/fangctl.mjs appledouble --profile desktop --fix
+```
+
+隔离目录为 `<dataDir>\archive\appledouble\<timestamp>\`；确认无误后可自行清理。`fangctl doctor` 也会显示这一项。
+
+## 7. 回滚
 
 - 迁移只复制，旧源目录仍在；迁移前数据未删除。
 - 插件部署工具会保留上一版备份；按部署输出中的备份路径回滚。

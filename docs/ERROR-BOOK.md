@@ -550,3 +550,17 @@ client half 不加载，侧栏与主面板整体不出现（见 `docs/CHANGELOG.
 **状态**：已修复并随 v3.10.6 通过 preflight GREEN；未发布。
 
 **教训**：「测试全绿」不等于「测试进程退出」；验收脚本的退出码本身也是证据的一部分。
+
+## EB-31 · 2026-11-30 · 安装目录残留 `locale/._en.json`，DSH 报包元信息错误
+
+**现象**：装上 `@twinsearth/fang-dsh-plugin@3.10.6` 后，插件页报 `Plugin metadata ... Error: @twinsearth/fang-dsh-plugin/locale/._en.json must use a language id as its filename`。
+
+**根因**：安装目录里混入了 macOS AppleDouble 元数据文件。该文件 163 bytes，头部是 `00 05 16 07 4D 61 63 20 4F 53 20 58`（Mac OS X），不是 JSON；同一包里共有 212 个 `._*`，与 212 个包文件一一对应，时间戳早于本次安装。它们来自更早一次 macOS → Windows 的目录复制；之后 npm 覆盖安装只会替换已知文件，**不会删除包目录里的未知 `._*` 残留**。DSH 会扫描 `locale/*.json`，把 `._en.json` 当成语言文件名而拒绝整个插件元信息。
+
+**证据**：npm 3.10.6 tarball 只有 `package/locale/en.json` 与 `package/locale/zh.json`，`tar -tzf` 无任何 `._*`；安装目录的 `client.js`、`locale/en.json` SHA-256 与 tarball 完全一致；移动 212 个 `._*` 后 `locale/` 只剩 `en.json`、`zh.json`。包内 `prepack` 与 `build.mjs` 早已会清理/拒绝 sidecar，事故点是旧 profile 的存量污染。
+
+**防线**：新增 `fangctl appledouble`：默认只读扫描 profile 内 `@twinsearth/*`、`@local/*` 的 `._*` / `.DS_Store`，有残留时退出 1；`--fix` 把文件按相对路径移入 `<dataDir>/archive/appledouble/<timestamp>/`（可回滚，不直接删除）。`fangctl doctor` 增加 `appledouble` 检查项。`findAppleDouble()` / `quarantineAppleDouble()` 与 `prepack` 共用同一套判定。
+
+**状态**：代码、3 个新测试与全量测试完成（1683 tests / 1660 pass / 0 fail / 13 skip / 10 todo）；已提交，未发版。
+
+**教训**：跨 macOS/Windows 复制插件目录后，必须检查 `._*`；npm 覆盖安装不会清理未知文件。包内打包门禁只能保证 tarball 干净，保证不了已被污染的 profile。
