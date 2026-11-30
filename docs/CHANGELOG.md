@@ -1,3 +1,19 @@
+## v3.10.9（2026-11-30，候选）
+**主题：移除 `@twinsearth/dsh-fang-queue-journal` 子插件；隐藏输入框下方的恢复条**
+
+### 移除
+- 删除 `queue-journal/` 子包（`@twinsearth/dsh-fang-queue-journal`），不再作为 `optionalDependencies` 安装，也不再写入 `cordis.patch.yml` 的 bundle 行；DSH 客户端不再加载它的 composer UI。
+- 删除 `tools/recover-queue.mjs` 与对应的 `package.json#files` 条目；服务端 `/fang/api/composer/journal`、`/history`、`/composer/queue` 保留为 fail-closed 兼容面，缺少 `fangQueueJournal` 服务时统一返回 503 `queue-journal-disabled`。
+- 加速分身 profile 的 child junction 只保留 `dsh-fang-web-entry`；发布 workflow 不再发布 queue-journal 子包。
+
+### 回归
+- 删除 queue-journal 子包专用测试（默认关闭、历史按钮、DOM、host half）。保留 `boot-guard` 对“disabled 可选子行缺失不阻塞启动”的通用覆盖。
+- e2e 不再启用 queue-journal，改为断言 journal/queue 路由 503；`composer-journal` 存储层单测保留。
+
+### 边界
+- 不动 DSH 宿主原生的「队列 N」入口；本版只移除 Fang 自己的队列日志恢复条与子插件。
+- 不删除用户数据目录里已有的 `composer-journal.json` / `composer-journal-history.jsonl`。
+
 ## v3.10.8（2026-11-30）
 **主题：修复 macOS 构建 tarball 的 AppleDouble 污染；3.10.6 / 3.10.7 弃用，改用 3.10.8**
 

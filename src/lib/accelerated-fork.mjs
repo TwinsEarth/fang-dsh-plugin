@@ -8,7 +8,7 @@
 //
 // Composition is intentionally tiny and asserted by tests:
 //   @twinsearth/dsh-base → @twinsearth/dsh-web-app → @local/dsh-fang
-// plus per-entry junctions for the fang bundle and its two child plugins, and a
+// plus per-entry junctions for the fang bundle and its child plugin, and a
 // scope-rewritten model overlay for the fork's own DSH_HOME.
 import fs from 'node:fs'
 import path from 'node:path'
@@ -27,7 +27,6 @@ function isFangBundle(bundle) {
 export const ACCEL_BUNDLES_WITH_FANG = Object.freeze([...ACCEL_BUNDLES, FANG_BUNDLE])
 export const FANG_CHILD_PACKAGES = Object.freeze([
   '@twinsearth/dsh-fang-web-entry',
-  '@twinsearth/dsh-fang-queue-journal',
 ])
 export const OVERLAY_MARKER = '# dsh-Fang accelerated-fork model overlay (generated; do not edit by hand)'
 export const OVERLAY_FILE = 'cordis.patch.yml'

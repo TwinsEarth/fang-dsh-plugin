@@ -1151,9 +1151,9 @@ export function apply(ctx, config) {
 
 
   const safeGet = (key) => { try { return ctx.get(key) } catch { return undefined } }
-  // v3.3.3: queue journal is an optional sub-plugin. Its host half provides
-  // SERVICE.queueJournal; without it the journal/queue routes must fail closed
-  // and the client half is never registered (row disabled -> no UI).
+  // v3.10.9: the queue-journal sub-plugin is removed. No provider can register
+  // SERVICE.queueJournal; the journal/queue routes stay registered as a
+  // fail-closed compatibility surface for older clients.
   const queueJournalEnabled = () => Boolean(safeGet(SERVICE.queueJournal))
   /**
    * 宿主内部生产者 → 决策中心（best-effort，绝不改变原流程结果）。
@@ -7513,10 +7513,10 @@ export function apply(ctx, config) {
           detail, route: pathname, method, requestId,
         })
       }
-      // v3.3.3: queue journal route gate (json is in this scope).
+      // v3.10.9: queue-journal route gate (json is in this scope).
       const queueJournalGate = (res) => {
         if (queueJournalEnabled()) return false
-        json(res, 503, { ok: false, error: 'queue-journal-disabled', detail: 'enable the fang-queue-journal sub-plugin to use composer journal/queue recovery' })
+        json(res, 503, { ok: false, error: 'queue-journal-disabled', detail: 'the queue-journal sub-plugin was removed in 3.10.9; composer journal/queue recovery is no longer available' })
         return true
       }
       const readBody = (req) => new Promise((resolve) => {

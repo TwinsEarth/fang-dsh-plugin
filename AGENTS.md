@@ -27,8 +27,8 @@
 - 主检出目录：本文件所在目录（`dsh-fang` 仓库根）
 - 开发工作树：仓库的 `.tmp/fang-*` 临时检出（以实际任务为准；工作树不是另一个项目）
 - 允许：开发、测试、修缺陷、构建、三方发布（npm / GitHub Release / tag / PR）、子插件
-  （`dsh-fang-queue-journal`、`@twinsearth/dsh-fang-contract`）
-- 允许：瓮城相关 UI（母体 / 元主 / 分身）、队列 journal、会话恢复、决策中心、浮窗/徽标等
+  （`@twinsearth/dsh-fang-contract`）
+- 允许：瓮城相关 UI（母体 / 元主 / 分身）、会话恢复、决策中心、浮窗/徽标等
 
 ### 2. 明确停止的项目：房主 dsh-master
 

@@ -206,16 +206,6 @@ jobs:
             exit 0
           }
           $version = "${{ env.RELEASE_TAG }}".Replace('v','')
-          node -e "const p=require('./queue-journal/package.json');const u='https://registry.npmjs.org/'+encodeURIComponent(p.name)+'/'+encodeURIComponent(p.version);fetch(u).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
-          if ($LASTEXITCODE -eq 0) {
-            Write-Host "::notice::queue-journal 已存在，跳过"
-          } else {
-            Set-Content -Path 'queue-journal/.npmrc' -Value "//registry.npmjs.org/:_authToken=$env:NPM_TOKEN" -Encoding utf8
-            Push-Location queue-journal
-            npm publish --ignore-scripts --access public
-            Pop-Location
-            Remove-Item 'queue-journal/.npmrc' -Force -ErrorAction SilentlyContinue
-          }
           node -e "const p=require('./package.json');const u='https://registry.npmjs.org/'+encodeURIComponent(p.name)+'/'+encodeURIComponent(p.version);fetch(u).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
           if ($LASTEXITCODE -eq 0) {
             Write-Host "::notice::${{ env.PUBLISH_NAME }}@$version 已存在，跳过"

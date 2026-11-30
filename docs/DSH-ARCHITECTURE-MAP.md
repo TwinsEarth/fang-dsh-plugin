@@ -51,7 +51,7 @@
 | session-* / imports | 会话复制/恢复 | 有界读取、摘要大小限制 | profile gate 校验路径与磁盘 |
 | essence/mirror/compat | 元主/镜像升级 | 指纹、备份、兼容矩阵 | install/deploy gate 校验 profile |
 | hot-reloader | 热替换 | 只做可回收注册 | 主城变更不允许热替换 profile |
-| buffer/queue-journal | 持久化队列 | journal/outbox | 门禁不删除运行数据 |
+| buffer-keeper | 持久化队列 | journal/outbox | 门禁不删除运行数据 |
 | adapter/approver 客户端 | 跨进程通信 | Bearer/HMAC | 门禁不联网 |
 
 ## 4. 为什么必须 fail-closed

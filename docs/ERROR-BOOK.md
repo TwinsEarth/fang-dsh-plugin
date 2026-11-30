@@ -586,3 +586,17 @@ client half 不加载，侧栏与主面板整体不出现（见 `docs/CHANGELOG.
 **状态**：3.10.8 修复并发布。
 
 **教训**：macOS `tar -t` 不是 npm 解包视角的 ground truth；发布门禁必须用能看见 AppleDouble 的解析器。registry 的 `fileCount` 异常要先当真实信号排查，不能轻易归因于 ghost 元数据。
+
+## EB-33 · 2026-11-30 · 输入框下方整组队列恢复条无法关闭
+
+**现象**：Fang 输入区下方出现红框整组 `恢复全部 (2) / 队列 2 / 历史 6 / 清除`；上方 DSH 原生 `队列 8` 是另一个入口。
+
+**根因**：这组 UI 来自独立子插件 `@twinsearth/dsh-fang-queue-journal`，不是 DSH 宿主队列。主包虽然把 bundle 行写成 `disabled: true`，但 profile 仍安装并可能在自己的 `cordis.patch.yml` 里显式 `disabled: false`，client half 依旧注册；同时主包 `optionalDependencies` 会在安装时把它带回来。只改默认开关无法让已装 profile 消失。
+
+**修复**：v3.10.9 直接移除子插件——删除 `queue-journal/`、`optionalDependencies`、bundle 行与 `tools/recover-queue.mjs`；加速分身 child junction 与发布 workflow 同步去掉。服务端 journal/queue 路由保留为 503 fail-closed 兼容面。
+
+**证据**：`cordis.patch.yml` 无 `fang-queue-journal` 行；`package.json` 无该包；e2e `POST/GET /fang/api/composer/journal` 均返回 503 `queue-journal-disabled`；Windows preflight GREEN（1663 pass / 0 fail / 3 skip；e2e 125/125）。
+
+**状态**：v3.10.9 候选构建完成，未发布。
+
+**教训**：可选子插件的“默认关闭”不等于“已安装 profile 会关闭”；要彻底下线，必须同时处理依赖、bundle 行、profile 显式覆盖和发布产物。

@@ -164,11 +164,9 @@ function makeProfile(homeRoot) {
       '            args:\n              - ' + JSON.stringify(path.join(LSP_STAGE, 'node_modules', 'typescript-language-server', 'lib', 'cli.mjs')) + '\n              - "--stdio"\n' +
       '            extensionToLanguage:\n              ".ts": typescript\n'
     : ''
-  // v3.3.3: queue-journal is disabled by default in the bundle. The e2e profile
-  // explicitly enables it so the journal/queue recovery API is exercised; the
-  // default-off + 503 path is covered by unit tests.
+  // v3.10.9: the queue-journal sub-plugin is removed from the bundle. The
+  // journal/queue routes stay registered as a fail-closed compatibility surface.
   fs.writeFileSync(path.join(profileDir, 'cordis.patch.yml'),
-    '- id: fang-queue-journal\n  disabled: false\n' +
     '- id: fang-orchestrator\n  config:\n    contract:\n      token: e2e-contract-token\n' +
     '      delegate:\n        readTimeoutMs: 100\n        maxConcurrent: 2\n' + lspDelegate +
     '        allow:\n' +
@@ -185,10 +183,7 @@ function makeProfile(homeRoot) {
   const publishedLink = path.join(profileDir, 'node_modules', '@twinsearth', 'fang-dsh-plugin')
   fs.mkdirSync(path.dirname(publishedLink), { recursive: true })
   fs.symlinkSync(ROOT, publishedLink, 'junction')
-  // The fang bundle now carries a client-side child plugin (queue journal).
-  const childLink = path.join(profileDir, 'node_modules', '@twinsearth', 'dsh-fang-queue-journal')
-  fs.mkdirSync(path.dirname(childLink), { recursive: true })
-  fs.symlinkSync(path.join(ROOT, 'queue-journal'), childLink, 'junction')
+  // The fang bundle carries a client-side child plugin (web entry).
   const entryLink = path.join(profileDir, 'node_modules', '@twinsearth', 'dsh-fang-web-entry')
   fs.mkdirSync(path.dirname(entryLink), { recursive: true })
   fs.symlinkSync(path.join(ROOT, 'web-entry'), entryLink, 'junction')
@@ -314,11 +309,11 @@ async function main() {
       method: 'POST',
       body: JSON.stringify({ key: 'e2e-journal', draft: '未发送草稿', queue: [{ text: '排队消息', at: 1 }] }),
     })
-    check('POST /fang/api/composer/journal persists draft',
-      journalSave.status === 200 && journalSave.body?.entry?.draft === '未发送草稿', `status=${journalSave.status}`)
+    check('POST /fang/api/composer/journal fails closed after queue-journal removal',
+      journalSave.status === 503 && journalSave.body?.error === 'queue-journal-disabled', `status=${journalSave.status}`)
     const journalGet = await api('/fang/api/composer/journal?key=e2e-journal')
-    check('GET /fang/api/composer/journal returns queue mirror',
-      journalGet.status === 200 && journalGet.body?.entry?.queue?.[0]?.text === '排队消息', `status=${journalGet.status}`)
+    check('GET /fang/api/composer/journal fails closed after queue-journal removal',
+      journalGet.status === 503 && journalGet.body?.error === 'queue-journal-disabled', `status=${journalGet.status}`)
     const traversalBranches = await api('/fang/api/tasks/branches?taskId=' + encodeURIComponent('../../escape'))
     check('GET /fang/api/tasks/branches traversal taskId → 404',
       traversalBranches.status === 404 && traversalBranches.body?.error === 'unknown-task',
