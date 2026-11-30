@@ -1,3 +1,30 @@
+## v3.10.7（2026-11-30）
+**主题：`fangctl appledouble` 只读检查 / 隔离修复 macOS `._*` 残留**
+
+### 新增
+- `fangctl appledouble`（别名 `apple-double`）：默认只读扫描 profile 内 `@twinsearth/*`、`@local/*` 已安装包中的 `._*` 与 `.DS_Store`，发现残留时打印相对路径并以退出码 1 结束；`--check` 与默认行为一致，`--json` 输出机读结果。
+- `--fix`：按相对路径把残留移入 `<dataDir>/archive/appledouble/<timestamp>/<package>/...`，不直接删除；跨盘符时自动退化为复制后删除源文件，保证可回滚。
+- `fangctl doctor` 新增 `appledouble` 检查项；有残留时 FAIL，并提示运行 `fangctl appledouble --fix`。
+- `tools/release/clean-apple-double.mjs` 新增 `findAppleDouble()` / `quarantineAppleDouble()`，与 `prepack` 共用同一套 sidecar 判定；扫描跳过 `node_modules`、`.git`、`dist`、`archive` 等目录，不跟随 symlink。
+
+### 文档
+- `docs/ERROR-BOOK.md` 登记 EB-31：安装目录残留 `locale/._en.json` 导致 DSH 包元信息错误；根因是早期 macOS → Windows 目录复制留下的 AppleDouble，npm 覆盖安装不会删除未知文件。
+- `docs/INSTALL.md` 增加「macOS 元数据残留」只读检查 / 隔离修复章节。
+
+### 门禁（发布前必填，来自 dist/preflight.json）
+- preflight --e2e：**GREEN**（2026-11-30T09:58:32Z，macOS）
+- 全量测试：1660 pass / 0 fail / 13 skip / 10 todo（1683 tests，206.8s）
+- e2e：125/125（5.8s）；路由契约 129（findings=0）；crash-safety 10/10；main-city source A、0 blocker
+- 构建产物：`dsh-fang-3.10.7.tgz`，994700 bytes，212 entries，SHA-256 `bdfb370161670b4816b4e1cf26242df5d512680ae16660bf5055c59d6418921d`
+
+### 边界（本版明确不做的事）
+- 只处理 profile 内已安装包的 `._*` / `.DS_Store`，不扫描用户数据目录、不修改包内容、不自动删除任何文件。
+- `--fix` 是隔离而非清理；隔离目录确认无误后需用户自行删除。
+- 不改变运行时浏览器、分身、队列与插件加载逻辑；不修复已经被污染的第三方包内部的业务文件。
+
+### 回滚锚点
+- 上一代：`v3.10.6`；代码可 `git revert` 本版提交，安装态回退到 3.10.6 即恢复无该命令的状态；隔离区文件可按相对路径移回原包。
+
 ## v3.10.6（2026-11-30）
 **主题：macOS/Safari 系统默认浏览器回退（不再拒绝打开）+ 输入框下方撤掉「历史」按钮 + macOS 孤儿分身可回收**
 
