@@ -1,3 +1,31 @@
+## v3.10.5（2026-11-30）
+**主题：macOS/Safari 系统默认浏览器回退（不再拒绝打开）+ 输入框下方撤掉「历史」按钮 + macOS 孤儿分身可回收**
+
+### 修复
+- **macOS 现在能打开分身与元主 Web**：`findBrowserPath()` 原先只扫 Windows 的 Edge/Chrome 路径，macOS 必然返回空 → `launchTaskBrowser()` 返回 `browser-unavailable` → `/fang/api/tasks/open` 503 → 客户端命中「绝不回退外部浏览器」分支，报「没有可用的托管浏览器（Edge/Chrome）」「已拒绝用外部浏览器打开分身」。现按平台给出候选（macOS：Chrome/Edge/Chromium/Brave；Linux：google-chrome/chromium 等），找不到时才走显式的系统默认浏览器通道。
+- **系统默认浏览器通道**：新增 `openInSystemBrowser()`（darwin `open`、win32 `explorer.exe`、其余 `xdg-open`，detached + unref），结果固定标记 `external:true / managed:false`，不进入 `runtimeBrowsers`、PID 登记、CDP 采样与内存看门狗；新增配置 `browserSystemFallback`（默认 `true`），置 `false` 即恢复原来的严格拒绝语义。
+- **文案与契约**：`client.js` 的 `FAILURE_HINTS` 与打开流程区分「托管打开」「系统浏览器打开」「打开失败」三种结果；成功提示明说「已在系统默认浏览器中打开……不在瓮城内存看门狗内」；失败标题从「打开被拒绝：没有可用的托管浏览器」改为「元主 Web 未能打开」/「分身未能打开」。`/api/tasks/open` 成功响应显式携带 `managed` / `external`，不再把所有 200 都标成 `managed:true`。
+- **输入框下方不再出现「历史 N」按钮**（独立包 `@twinsearth/dsh-fang-queue-journal@0.1.9`）：`queue-journal/client.js` 删除「历史 N」按钮、`showHistory` 快照面板、`journalHistory()` 拉取、`snapshotLabel()` 与 `QUEUE_ACTION_LABELS` 中的 `历史 \d+`；恢复条只在真有草稿/排队时渲染（`if (!hasEntry) return null`）。服务端 append-only 历史与 `/fang/api/composer/journal/history` 保留为手动兜底。
+- **macOS 孤儿分身回收**：`stalePidMatchesRecord()` 原先只走 PowerShell `Get-CimInstance`（Windows-only），macOS 上恒为 false，导致 stale registry 里的活进程既不回收也不计入 `killed`；现补 `ps -p <pid> -o command=` 分支并在指纹核对通过后 `SIGTERM`，指纹不符的陌生 PID 仍然放过（fail-closed 语义不变）。
+- **e2e 收口**：`tools/e2e.mjs` 在清理后显式 `process.exit(code)`，修掉 macOS 上「125/125 全绿却挂死、预检超时判红」（EB-30）。
+- 新增回归：`test/browser-system-fallback.test.mjs`（候选矩阵、三平台命令、注入式 spawn、失败与空 URL）、改写 `test/browser-open-refusal.test.mjs`（托管优先 + 回退可关 + 客户端永不 `window.open`）、`test/queue-journal-no-history-button.test.mjs`（无按钮/无面板/无拉取，路由保留）。`docs/ERROR-BOOK.md` 登记 EB-27 / EB-28 / EB-29 / EB-30。
+
+### 门禁（发布前必填，来自 dist/preflight.json）
+- preflight --e2e：**GREEN**（2026-11-30T03:06:25Z，macOS）
+- 全量测试：1657 pass / 0 fail / 13 skip（206.5s）
+- e2e：125/125（5.8s）；路由契约：129（allowlist，findings=0）；crash-safety：10/10；main-city source：A、0 blocker
+- 构建产物：`dsh-fang-3.10.5.tgz`，992850 bytes，212 entries，SHA-256 `770464b190c21c8eb94f5e04d856f3bcfbfd32c710dae38fa35cc2e1c6311a6e`
+- 策略矩阵与配置说明见 `BROWSER-OPEN-POLICY.md`；本轮未打 tag、未推送、未发布。
+
+### 边界（本版明确不做的事）
+- Safari 没有 CDP，**永远不可能**成为托管浏览器；系统浏览器通道只是「能打开」，无法采样页面/内存指标，也无法被 panic 或看门狗关闭，界面必须如实说明。
+- `browserSystemFallback` 只影响「一个托管 Chromium 都找不到」的情况；机器上装了 Chrome/Edge 时仍优先托管（要强制外部打开需显式配置，本版不提供该开关）。
+- 历史对话框按钮只是撤掉 UI 入口，不改 journal 落盘格式、不改服务端路由，已有快照文件不删除。
+- macOS 孤儿回收只在 `rec.child` 不存在（宿主重启后从 registry 恢复）时生效；宿主内的正常 stop 仍走 child 句柄。
+
+### 回滚锚点
+- 上一代：`v3.10.4` / `Fang-v3.10.4`；代码可 `git revert` 本版提交，安装态回退到 3.10.4 即恢复「无托管浏览器则拒绝打开」与「历史」按钮。
+
 ## v3.10.4（2026-11-30）
 **主题：Host CDP 空值防崩溃 + 分身会话压缩日志体积 MB 显示**
 

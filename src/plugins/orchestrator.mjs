@@ -47,7 +47,7 @@ import {
 import { readLatestMigrationReport } from '../lib/migration-report.mjs'
 import { DEFAULT_LEGACY_WORKSPACE_ROOTS, mapWorkspacePathForFork, migrateForkWorkspace, prepareImportedSession } from '../lib/workspace-mapping.mjs'
 import { appendJsonlRotated } from '../lib/log-rotation.mjs'
-import { closeManagedBrowser, findBrowserPath, flushManagedBrowser, freePort, isPidAlive, launchManagedBrowser, lowerProcessPriority, sampleManagedBrowser, setManagedBrowserLifecycle } from '../lib/browser-guard.mjs'
+import { closeManagedBrowser, findBrowserPath, flushManagedBrowser, freePort, isPidAlive, launchManagedBrowser, lowerProcessPriority, openInSystemBrowser, sampleManagedBrowser, setManagedBrowserLifecycle } from '../lib/browser-guard.mjs'
 import { FORK_COMMIT_SHARE_DEFAULT, HOST_COMMIT_RESERVE_MB_DEFAULT, evaluateForkCommitBudget, resolveForkCommitBudget } from '../lib/commit-budget.mjs'
 import { resolveJobHostPath, JOB_HEARTBEAT_GRACE_MS, JOB_HEARTBEAT_TIMEOUT_MS } from '../lib/job-object.mjs'
 import { normalizeFetchDescriptor } from '../lib/node-compat.mjs'
@@ -443,10 +443,12 @@ export const Config = z.object({
     .description('false（默认）：允许多个分身并存；true 时启动新分身会暂停其他运行中的分身'),
   managedBrowser: z.boolean().default(true)
     .description('由 Fang 启动独立 Chromium 窗口并纳入 PID/CDP 监控'),
+  browserSystemFallback: z.boolean().default(true)
+    .description('找不到可托管的 Chromium（Edge/Chrome）时，改用系统默认浏览器打开（macOS 即 Safari）；该页面不受 PID/CDP/内存看门狗管理'),
   autoClose: z.boolean().default(true)
     .description('内存/空闲触发时自动关闭托管浏览器，默认 true，不再二次确认；只清进程，home 与会话文件保留'),
   browserPath: z.string().default('')
-    .description('托管浏览器 exe；留空自动找 Edge/Chrome'),
+    .description('托管浏览器 exe；留空按平台自动找 Edge/Chrome/Chromium（macOS 还含 Brave）'),
   maxOpenForkBrowsers: z.number().min(1).max(HARD_MAX_FORK_WEBS).default(DEFAULT_MAX_FORK_WEBS)
     .description('同时存活的托管浏览器窗口上限；普通版默认 5，硬上限 100（专业版 20 / 团队版 100 为预留档位）'),
   browserMemoryLimitMB: z.number().min(256).max(1048576).default(2048)
@@ -2060,7 +2062,19 @@ export function apply(ctx, config) {
       liveCount -= 1
     }
     const exe = findBrowserPath(cfg.browserPath)
-    if (!exe) return { ok: false, error: 'browser-unavailable' }
+    if (!exe) {
+      // v3.10.5：macOS 出厂只有 Safari（没有 CDP），Windows 也可能被精简掉 Edge。
+      // 找不到可托管的 Chromium 时，允许一次显式的「系统默认浏览器」打开；
+      // 这条路没有 PID、没有 CDP、也没有内存看门狗，必须如实标成 external。
+      if (cfg.browserSystemFallback === false) return { ok: false, error: 'browser-unavailable', managed: false, url }
+      const external = await openInSystemBrowser(url)
+      if (external.ok !== true) {
+        audit('fork-system-browser-open-failed', { taskId: task.taskId, error: external.error ?? 'system-browser-open-failed' })
+        return { ok: false, error: 'system-browser-open-failed', browserError: external.error ?? 'system-browser-open-failed', managed: false, url }
+      }
+      audit('fork-system-browser-opened', { taskId: task.taskId, platform: external.platform ?? process.platform, command: external.command ?? null })
+      return { ok: true, managed: false, external: true, mode: 'system', browserLabel: external.label ?? '系统默认浏览器', url }
+    }
     const port = await freePort()
     if (!port) return { ok: false, error: 'browser-port-unavailable' }
     const profileDir = path.join(task.homeDir, 'browser-profile')
@@ -2184,7 +2198,11 @@ export function apply(ctx, config) {
     const runtime = runtimeBrowsers.get(forkId) ?? { taskId: forkId, homeDir: String(live.homeDir), runtime: true, essenceId: id }
     runtimeBrowsers.set(forkId, runtime)
     const out = await launchTaskBrowser(runtime, url)
-    if (out.ok === true) {
+    if (out.ok === true && out.external === true) {
+      // 系统默认浏览器打开：没有可托管窗口，别把 runtime 留在 runtimeBrowsers 里冒充"已打开"。
+      runtimeBrowsers.delete(forkId)
+      audit('essence-runtime-browser-external', { essenceId: id, forkId, mode: 'system', label: out.browserLabel ?? null })
+    } else if (out.ok === true) {
       audit('essence-runtime-browser-opened', { essenceId: id, forkId, pid: out.pid ?? null, port: out.port ?? null, reused: out.reused === true })
       try { writeWatchdog() } catch { /* best effort */ }
     } else {
@@ -7187,7 +7205,7 @@ export function apply(ctx, config) {
         logs,
       }
     },
-    /** 打开运行态：URL 只进托管浏览器，成功后才算 open；绝不回退外部浏览器。 */
+    /** 打开运行态：优先托管浏览器；没有可托管的 Chromium 时（macOS/Safari）回退系统默认浏览器。 */
     openEssenceRuntime: async (essenceId) => {
       const id = String(essenceId ?? '').trim()
       const f = forker()
@@ -7197,6 +7215,10 @@ export function apply(ctx, config) {
       const browser = await openRuntimeManagedBrowser(id, out.url)
       if (browser.ok !== true) {
         return { ok: false, error: browser.error ?? 'browser-open-failed', browserError: browser.error ?? 'browser-open-failed', managed: false, essenceId: id }
+      }
+      // v3.10.5：系统默认浏览器（macOS 的 Safari）没有 PID/CDP，如实标 external。
+      if (browser.external === true || browser.managed === false) {
+        return { ok: true, essenceId: id, url: out.url, port: out.port ?? null, managed: false, external: true, mode: 'system', browserLabel: browser.browserLabel ?? '系统默认浏览器' }
       }
       return { ok: true, essenceId: id, url: out.url, port: out.port ?? null, managed: true, browserPid: browser.pid ?? null }
     },
@@ -8327,7 +8349,9 @@ export function apply(ctx, config) {
           const browser = await service.openManagedBrowser(taskId, out.url, {
             confirmLargeSession: body?.confirmLargeSession === true,
           })
-          if (browser?.ok === true) return json(res, 200, { ...out, ...browser, managed: true })
+          // v3.10.5：托管成功走 managed:true；系统默认浏览器回退走 managed:false + external:true，
+          // 两者都是 200，客户端据 managed/external 决定提示文案，不再把回退当失败。
+          if (browser?.ok === true) return json(res, 200, { ...out, ...browser, managed: browser.managed === true, external: browser.external === true })
           const error = browser?.error ?? 'browser-unavailable'
           if (error === 'fork-session-confirmation-required') {
             return json(res, 409, { ...out, ...browser, ok: false, error, requiresConfirmation: true })

@@ -494,3 +494,59 @@ client half 不加载，侧栏与主面板整体不出现（见 `docs/CHANGELOG.
 **状态**：代码与针对性回归已完成；尚未部署、重启、提交或发布。
 
 **教训**：UI 缺字段时必须沿“磁盘数据 → 扫描器 → API 映射 → 前端渲染”逐段核实；只补一个格式化函数无法显示被后端丢弃的数据。
+
+## EB-27 · 2026-11-30 · macOS 上「没有可用的托管浏览器」，分身与元主 Web 都打不开
+
+**现象**：macOS 点击「打开分身」或「打开元主 Web」，报「没有可用的托管浏览器（Edge/Chrome）」/「已拒绝用外部浏览器打开分身；请安装浏览器，或把 browserPath 指向可执行文件」。机器上明明有 Safari。
+
+**根因**：`findBrowserPath()` 只扫描 Windows 的 `msedge.exe` / `chrome.exe` 路径，macOS 恒返回空；`launchTaskBrowser()` 对空路径直接判 `browser-unavailable`，路由转 503，客户端命中「托管浏览器不可用绝不回退外部浏览器」分支。元主 Web 复用同一个 `launchTaskBrowser()`，所以两条入口同时失败。Safari 没有 CDP，不能塞进托管候选，只能作为显式的非托管通道。
+
+**证据**：修复前后端代码路径逐段核对（`findBrowserPath` → `launchTaskBrowser` → `/api/tasks/open` → `openTask()`）；新增 `test/browser-system-fallback.test.mjs` 覆盖候选矩阵、`open`/`explorer.exe`/`xdg-open` 三种命令与 spawn 失败；`test/browser-open-refusal.test.mjs` 改写后仍锁住「关闭托管 = 显式错误」「客户端永不 `window.open`」。
+
+**防线**：托管与外部两条通道必须用 `managed` / `external` 字段显式区分，external 结果禁止写入 `runtimeBrowsers`、PID 表与看门狗统计；`browserSystemFallback:false` 可一键回到拒绝语义。任何「平台相关候选」都必须同时有平台矩阵测试。
+
+**状态**：代码与回归完成；未构建、未提交、未发布。
+
+**教训**：把平台假设写死在候选列表里，会把「没装某浏览器」放大成「功能整体不可用」；回退通道必须设计成可观测、可关闭、且不污染托管统计。
+
+## EB-28 · 2026-11-30 · 输入框下方长期显示「历史 N」按钮
+
+**现象**：瓮城输入框下方一直挂着「历史 N」小按钮，点开是草稿快照列表；用户不需要这个入口。
+
+**根因**：`queue-journal/client.js` 的 composer dock 无条件渲染历史按钮与快照面板，数据来自 `/fang/api/composer/journal/history`；它属于 Fang 自己的队列日志插件，不是 DSH 宿主 UI。
+
+**证据**：全仓库检索「历史」定位到该插件（`历史 ${history.length}`）；宿主 `app.asar` 内只有文档命中，无该 UI 标签。删除后 `test/queue-journal-no-history-button.test.mjs` 断言无按钮、无面板、无 `fetch(...journal/history)`，同时 `test/queue-journal-dom.test.mjs` 仍通过。
+
+**防线**：服务端 append-only 历史与路由保留（可手动兜底），只撤 UI 入口；恢复条渲染收紧为 `if (!hasEntry) return null`，避免空态占位。
+
+**状态**：代码与回归完成；未构建、未提交、未发布。
+
+**教训**：UI 冗余入口要先定位到真正渲染方，别在宿主包里猜；撤入口时保留数据面，回滚成本才低。
+
+## EB-29 · 2026-11-30 · macOS 上 stale 分身不回收，测试假失败并挂住整个测试进程
+
+**现象**：`test/forker.test.mjs` 的「stale registry PID」用例在 macOS 失败（`stopped.killed` 为 false），且失败后遗留的 fake CLI 子进程让 `node --test` 长时间不退出。
+
+**根因**：`stalePidMatchesRecord()` 只实现 PowerShell `Get-CimInstance`（Windows-only），macOS 上 spawn 失败被 catch 成 false → `staleAlive=false` → 既不回收也不计入 `killed`；`killTree()` 也没有 POSIX 的 stale 分支。
+
+**证据**：修复前单测 1 fail（`false !== true`）；补 `ps -p <pid> -o command=` 分支 + 指纹核对后 `SIGTERM`，同一用例 1 pass；陌生命令行的 PID 仍被放过（用例内含）。
+
+**防线**：任何「用命令行指纹证明身份再杀进程」的实现必须给出 Windows 与 POSIX 两套取数方式，且共用同一个 `matchesProcessIdentity` 判定；取不到命令行时 fail-closed。
+
+**状态**：代码与回归完成；未构建、未提交、未发布。
+
+**教训**：平台分支缺失不只让功能静默失效，还会把测试挂死——失败用例必须清理自己拉起的子进程。
+
+## EB-30 · 2026-11-30 · e2e 在 macOS 上「125/125 全绿」却不退出，预检只能等超时判红
+
+**现象**：`node tools/e2e.mjs` 打印 `125/125 checks passed` 后进程不退出；外层 `timeout` 280s 后以 124 结束，`preflight --e2e` 因此判 RED，尽管所有检查都通过了。
+
+**根因**：e2e 只设置 `process.exitCode` 就结束，没有强制退出；macOS 上被 `killTree` 杀掉的母体仍留下一个未关闭的 socket 句柄，事件循环不空转，进程只能等外部超时。Windows 上没有该句柄，所以历史上未暴露。
+
+**证据**：修复前 `timeout 280 node tools/e2e.mjs` → 输出 `125/125`、`EXIT=124`；在 `main()` 结束后加 `setTimeout(() => process.exit(code), 500)` → `EXIT=0`；随后 `preflight --e2e` 变 GREEN（e2e=125/125，5.8s）。
+
+**防线**：e2e 与任何“跑完就该退出”的验收脚本必须在清理后显式退出，不能依赖句柄自然释放；另需 `DSH_CLI_PATH` 指向真实 CLI（macOS 在 `~/.local/bin/dsh`），否则脚本会以 `SKIP: dsh CLI not found`（退出码 2）静默跳过。
+
+**状态**：已修复并随 v3.10.5 通过 preflight GREEN；未发布。
+
+**教训**：「测试全绿」不等于「测试进程退出」；验收脚本的退出码本身也是证据的一部分。

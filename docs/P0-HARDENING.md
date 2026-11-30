@@ -102,3 +102,5 @@ session header 仍指向 `E:\DSH\DS`，打开旧 fork 会继续混用共享目�
   `launchManagedBrowser` 在 HSD 上被 Edge 策略挡住 CDP，返回 `browser-cdp-timeout`
   （此时调用方 503 拒绝，不外部打开）。TOFUTURE 的正式 CDP 打开仍待宿主在线复测。
 - 待：真实 DSH 宿主上点“打开分身”验证 503/成功两条路径。
+
+> **v3.10.5 修订**：本节记录的是 v3.8.3 的「只允许托管浏览器」决策。自 v3.10.5 起改为「托管优先，找不到托管 Chromium 时用系统默认浏览器打开（`external:true`，不计入托管统计）」，并新增 `browserSystemFallback` 开关（默认 `true`，置 `false` 即恢复本节语义）。当前策略与验证清单以 [`BROWSER-OPEN-POLICY.md`](BROWSER-OPEN-POLICY.md) 为准；`test/browser-open-refusal.test.mjs` 仍锁住「关闭托管 = 显式错误」与「客户端永不 `window.open`」两条底线。

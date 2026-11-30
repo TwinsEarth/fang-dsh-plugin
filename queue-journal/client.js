@@ -6,7 +6,8 @@
 //   1) journal key 不再塌缩到 "/"：优先 slot 的 SessionId，其次页面探测，
 //      最后退化为「本页实例键」（写进 sessionStorage，跨刷新稳定），绝不共用 "/"；
 //   2) 队列变化即写：MutationObserver 盯 [data-queue-dock] + 15s 兜底 + 关闭前 flush；
-//   3) 恢复 UI 增加「历史快照」：即使主 journal 被覆盖，也能从 append-only 历史里挑一份恢复；
+//   3) 恢复 UI 只保留「恢复草稿/队列/清除」；v3.10.5 起输入框下方不再显示「历史 N」按钮，
+//      append-only 历史仍由服务端保留，供 /fang/api/composer/journal/history 手动兜底；
 //   4) 写入后回读校验：发现乱码（"????" 且原文含非 ASCII）会标记并重试一次；
 //   5) 服务端有 /fang/api/composer/journal/history，按会话过滤。
 window.__ModuleLoader__.load({
@@ -88,19 +89,6 @@ window.__ModuleLoader__.load({
       try { return await res.json() } catch { return null }
     }
 
-    async function journalHistory(limit = 10) {
-      const token = await fangToken()
-      if (!token) return []
-      try {
-        const res = await fetch('/fang/api/composer/journal/history?limit=' + Number(limit) + '&sessionKey=' + encodeURIComponent(resolveKey()), {
-          headers: { accept: 'application/json', 'x-fang-auth': token },
-        })
-        if (!res.ok) return []
-        const body = await res.json()
-        return Array.isArray(body?.items) ? body.items : []
-      } catch { return [] }
-    }
-
     async function queueRestore(sessionId, items) {
       const token = await fangToken()
       if (!token) return { ok: false, error: 'auth-unavailable' }
@@ -171,7 +159,7 @@ window.__ModuleLoader__.load({
     }
 
     const QUEUE_COUNT_RE = /(\d+)\s*(条排队消息|queued messages|件のキュー済みメッセージ|mensagens na fila|messages en file d'attente|nachrichten in der warteschlange|сообщения в очереди|mensajes en cola|mensagens na fila)/i
-    const QUEUE_ACTION_LABELS = /^(插话发送|编辑排队消息|删除排队消息|保存排队消息|取消编辑|发送中…|排队消息图片|queued message image|edit queued message|remove queued message|save queued message|cancel edit|sending…|steer|恢复全部|恢复草稿|队列 \d+|历史 \d+|清除)$/i
+    const QUEUE_ACTION_LABELS = /^(插话发送|编辑排队消息|删除排队消息|保存排队消息|取消编辑|发送中…|排队消息图片|queued message image|edit queued message|remove queued message|save queued message|cancel edit|sending…|steer|恢复全部|恢复草稿|队列 \d+|清除)$/i
 
     /** 从 QueueDock 行里去掉操作按钮，只留消息正文。 */
     function queueRowText(row) {
@@ -253,28 +241,25 @@ window.__ModuleLoader__.load({
     function JournalDock(props) {
       const sessionId = String(props?.sessionId || '')
       const [entry, setEntry] = React.useState(null)
-      const [history, setHistory] = React.useState([])
       const [status, setStatus] = React.useState('')
       const [showQueue, setShowQueue] = React.useState(false)
-      const [showHistory, setShowHistory] = React.useState(false)
 
       React.useEffect(() => {
         activeSessionId = sessionId
         setEntry(null)
         setShowQueue(false)
-        setShowHistory(false)
         let alive = true
         journalRequest('GET').then(async (body) => {
           if (alive) setEntry(body?.entry ?? null)
         }).catch(() => {})
-        journalHistory(10).then((items) => { if (alive) setHistory(items) }).catch(() => {})
         return () => { alive = false }
       }, [sessionId])
 
       const queue = Array.isArray(entry?.queue) ? entry.queue : []
       const hasEntry = Boolean(entry && (entry.draft || queue.length))
 
-      if (!hasEntry && history.length === 0) return null
+      // v3.10.5：输入框下方不再出现「历史 N」按钮——只有真正有草稿/排队时才显示这条恢复条。
+      if (!hasEntry) return null
 
       const restoreItems = async (items, draft) => {
         const draftText = String(draft || '')
@@ -304,12 +289,6 @@ window.__ModuleLoader__.load({
         return text.length > 140 ? text.slice(0, 137) + '…' : text
       }
 
-      const snapshotLabel = (snap) => {
-        const at = String(snap?.updatedAt || '')
-        const count = Array.isArray(snap?.queue) ? snap.queue.length : 0
-        return `${at ? at.replace('T', ' ').slice(0, 16) : '?'} · ${count} 条`
-      }
-
       return h('div', {
         'data-fang-entry': 'queue-journal',
         style: {
@@ -331,12 +310,6 @@ window.__ModuleLoader__.load({
           onClick: () => setShowQueue((value) => !value),
           style: { height: 26, padding: '0 8px', borderRadius: 7, cursor: 'pointer' },
         }, `队列 ${queue.length}`) : null,
-        history.length > 0 ? h('button', {
-          type: 'button', title: '从历史快照中挑选一份恢复（主记录被覆盖时的兜底）',
-          'aria-expanded': showHistory ? 'true' : 'false',
-          onClick: () => setShowHistory((value) => !value),
-          style: { height: 26, padding: '0 8px', borderRadius: 7, cursor: 'pointer' },
-        }, `历史 ${history.length}`) : null,
         hasEntry ? h('button', {
           type: 'button', title: '清除本地保存的草稿与排队快照', 'aria-label': '清除草稿',
           onClick: async () => { await journalRequest('POST', { draft: '', queue: [] }); setEntry(null); setStatus('已清除记录') },
@@ -349,17 +322,6 @@ window.__ModuleLoader__.load({
         role: 'listitem', key: `${index}:${item?.at || ''}`, title: String(item?.text || ''),
         style: { padding: '3px 6px', border: '1px solid rgba(127,127,127,.22)', borderRadius: 6, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
       }, `${index + 1}. ${rowText(item)}`))) : null,
-      showHistory && history.length > 0 ? h('div', {
-        role: 'list', style: { display: 'grid', gap: 4, maxHeight: 200, overflow: 'auto', padding: '2px 0' },
-      }, ...history.slice(0, 10).map((snap, index) => h('div', {
-        role: 'listitem', key: `h${index}:${snap?.updatedAt || ''}`,
-        style: { display: 'flex', alignItems: 'center', gap: 6, padding: '3px 6px', border: '1px solid rgba(127,127,127,.22)', borderRadius: 6 },
-      }, h('span', { style: { flex: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, snapshotLabel(snap)),
-      h('button', {
-        type: 'button', title: '把这份快照里的队列放回官方队列',
-        onClick: async () => { await restoreItems(Array.isArray(snap?.queue) ? snap.queue : [], '') },
-        style: { height: 22, padding: '0 6px', borderRadius: 6, cursor: 'pointer' },
-      }, '恢复')))) : null,
       h('span', {
         role: 'status', 'aria-live': 'polite',
         style: status ? { padding: '1px 2px', opacity: .8 } : { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' },

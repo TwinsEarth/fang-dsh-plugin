@@ -910,4 +910,11 @@ check('POST /fang/api/derive accepted with exactly one session',
   }
 }
 
-process.exitCode = await main()
+const e2eExitCode = await main()
+process.exitCode = e2eExitCode
+
+// v3.10.5: 在 macOS 上，母体进程被 killTree 之后仍会留下一个未关闭的 socket 句柄，
+// 于是 125/125 全绿之后进程永不退出，CI/预检只能等到超时（退出码 124）。
+// 所有检查与清理都在 main() 内完成，这里给 stdout 一点冲刷时间后强制退出，
+// 避免“全绿却挂死”把门禁判红。
+setTimeout(() => process.exit(e2eExitCode), 500)

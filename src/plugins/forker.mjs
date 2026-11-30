@@ -1121,14 +1121,19 @@ export function apply(ctx, config) {
   }
 
   /**
-   * Windows-only sync identity probe for a registry record loaded from disk.
-   * A persisted `rec.pid` has no child handle and may have been recycled by
-   * Windows between sessions; taskkill by PID alone could hit an unrelated
-   * process. Fail-closed: unreadable/empty row means "do not kill".
+   * Identity probe for a registry record loaded from disk.
+   * A persisted `rec.pid` has no child handle and may have been recycled by the
+   * OS between sessions; killing by PID alone could hit an unrelated process.
+   * Fail-closed: unreadable/empty row means "do not kill".
+   *
+   * Windows reads the CommandLine via CIM; macOS/Linux use `ps -p <pid> -o command=`
+   * (v3.10.5: without the POSIX branch every stale reclaim on macOS silently
+   * reported killed:false and left orphan forks running).
    */
   const stalePidMatchesRecord = (rec) => {
     const pid = Number(rec?.pid)
     if (!Number.isInteger(pid) || pid <= 0) return false
+    if (process.platform !== 'win32') return stalePidMatchesRecordPosix(rec, pid)
     const script = [
       `Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}" |`,
       '  Select-Object ProcessId,CommandLine |',
@@ -1157,6 +1162,25 @@ export function apply(ctx, config) {
     }
   }
 
+  /** POSIX identity probe: argv from `ps`, same fail-closed matching rules. */
+  const stalePidMatchesRecordPosix = (rec, pid) => {
+    try {
+      const out = spawnSync('ps', ['-p', String(pid), '-o', 'command='], {
+        encoding: 'utf8', timeout: 3000, maxBuffer: 1024 * 1024,
+      })
+      const commandLine = String(out?.stdout ?? '').trim()
+      if (!commandLine) return false
+      return matchesProcessIdentity({ pid, commandLine, createdAt: null }, {
+        pid,
+        taskId: rec.forkId,
+        profile: rec.profile,
+        port: rec.port,
+      }).ok === true
+    } catch {
+      return false
+    }
+  }
+
   /** Windows: taskkill /PID <pid> /T /F kills the whole tree (electron children too). */
   const killTree = (rec, { identityVerified = false } = {}) => {
     const pid = rec?.pid ?? rec?.child?.pid ?? null
@@ -1169,6 +1193,17 @@ export function apply(ctx, config) {
         if (res && res.status === 0) return true
       } catch {
         /* fall through to child.kill */
+      }
+    }
+    if (process.platform !== 'win32' && pid && !rec?.child) {
+      // v3.10.5: stale registry row on macOS/Linux — same fail-closed fingerprint,
+      // then a direct SIGTERM (there is no taskkill tree here).
+      if (!identityVerified && !stalePidMatchesRecord(rec)) return false
+      try {
+        process.kill(pid, 'SIGTERM')
+        return true
+      } catch {
+        return false
       }
     }
     try {

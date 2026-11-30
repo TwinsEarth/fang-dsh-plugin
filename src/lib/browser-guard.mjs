@@ -12,14 +12,46 @@ import { buildJobHostArgs, jobObjectPaths, jobObjectSummary, readJobReady } from
 import { matchesProcessIdentity } from './process-identity.mjs'
 import { readProcessIdentity } from './memory-guard.mjs'
 
-const EDGE_CANDIDATES = [
+const WIN_BROWSER_CANDIDATES = [
   'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
   'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-]
-const CHROME_CANDIDATES = [
   'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
   'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
 ]
+// macOS：只有 Chromium 系能被 --remote-debugging-port 托管。Safari 没有 CDP，
+// 只能走「系统默认浏览器」通道（buildSystemBrowserCommand / openInSystemBrowser）。
+const MAC_BROWSER_CANDIDATES = [
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+  '/Applications/Chromium.app/Contents/MacOS/Chromium',
+  '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+  '/Users/Shared/Google Chrome.app/Contents/MacOS/Google Chrome',
+]
+const LINUX_BROWSER_CANDIDATES = [
+  '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable',
+  '/usr/bin/microsoft-edge',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+]
+
+/** 按平台返回可被瓮城管托的 Chromium 可执行文件候选（顺序即优先级）。 */
+export function managedBrowserCandidates(platform = process.platform) {
+  if (platform === 'darwin') return [...MAC_BROWSER_CANDIDATES]
+  if (platform === 'linux') return [...LINUX_BROWSER_CANDIDATES]
+  return [...WIN_BROWSER_CANDIDATES]
+}
+
+/**
+ * 系统默认浏览器的「打开」命令。macOS 上就是用户设定的默认浏览器（出厂为 Safari）。
+ * 这条通道只负责把 URL 交给系统，不提供 PID / CDP / 内存看门狗，属显式非托管路径。
+ */
+export function buildSystemBrowserCommand(url, platform = process.platform) {
+  const target = String(url ?? '')
+  if (platform === 'darwin') return { command: 'open', args: [target], label: 'macOS 系统默认浏览器' }
+  if (platform === 'win32') return { command: 'explorer.exe', args: [target], label: 'Windows 系统默认浏览器' }
+  return { command: 'xdg-open', args: [target], label: 'Linux 系统默认浏览器' }
+}
 
 /** 0xE0000008 is the Windows/Chromium OOM-family exit code observed in EB-21. */
 export const BROWSER_OOM_EXIT_CODE = 0xE0000008
@@ -225,14 +257,44 @@ export async function lowerProcessPriority(pid, { timeoutMs = 10000, priorityCla
   return { ...summarizePriorityRows(rows, value), tree: true }
 }
 
-export function findBrowserPath(configured = '') {
+export function findBrowserPath(configured = '', platform = process.platform) {
   const explicit = String(configured || '').trim()
   // An explicitly configured browser path is authoritative. If it is stale,
   // failing closed is safer than silently substituting another browser: the
   // caller asked for a specific managed executable, not "any browser".
   if (explicit) return fs.existsSync(explicit) ? explicit : ''
-  for (const candidate of [...EDGE_CANDIDATES, ...CHROME_CANDIDATES]) if (fs.existsSync(candidate)) return candidate
+  for (const candidate of managedBrowserCandidates(platform)) if (fs.existsSync(candidate)) return candidate
   return ''
+}
+
+/**
+ * 用系统默认浏览器打开 URL（macOS 默认即 Safari）。
+ * 成功只代表「系统已接受打开请求」：拿不到 PID，也接不进 CDP 与内存守卫，
+ * 因此调用方必须把结果标成 external / managed:false，不能混进托管统计。
+ */
+export async function openInSystemBrowser(url, { platform = process.platform, spawnImpl = spawn } = {}) {
+  const target = String(url ?? '').trim()
+  if (!target) return { ok: false, mode: 'system', error: 'browser-url-required' }
+  const { command, args, label } = buildSystemBrowserCommand(target, platform)
+  return await new Promise((resolve) => {
+    let child = null
+    try {
+      child = spawnImpl(command, args, { detached: true, stdio: 'ignore', windowsHide: true })
+    } catch (error) {
+      resolve({ ok: false, mode: 'system', label, command, error: String(error?.message ?? error) })
+      return
+    }
+    let settled = false
+    const finish = (result) => { if (settled) return; settled = true; resolve(result) }
+    child.once?.('error', (error) => finish({ ok: false, mode: 'system', label, command, error: String(error?.message ?? error) }))
+    child.once?.('spawn', () => {
+      try { child.unref() } catch { /* already detached */ }
+      finish({ ok: true, mode: 'system', label, command, pid: child.pid ?? null })
+    })
+    // 某些平台/包装器不会发 'spawn' 事件：给一个有界兜底，避免打开动作把请求挂死。
+    const timer = setTimeout(() => finish({ ok: true, mode: 'system', label, command, pid: child?.pid ?? null, assumed: true }), 2000)
+    try { timer.unref?.() } catch { /* ignore */ }
+  })
 }
 
 export function isPidAlive(pid) {
