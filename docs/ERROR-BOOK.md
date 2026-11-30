@@ -563,4 +563,26 @@ client half 不加载，侧栏与主面板整体不出现（见 `docs/CHANGELOG.
 
 **状态**：代码、3 个新测试与全量测试完成（1683 tests / 1660 pass / 0 fail / 13 skip / 10 todo）；已提交，未发版。
 
-**教训**：跨 macOS/Windows 复制插件目录后，必须检查 `._*`；npm 覆盖安装不会清理未知文件。包内打包门禁只能保证 tarball 干净，保证不了已被污染的 profile。
+**教训**：跨 macOS/Windows 复制插件目录后，必须检查 `._*`；npm 覆盖安装不会清理未知文件。
+
+> **2026-11-30 复核修正**：上面“npm 3.10.6 tarball 干净”的结论错误。用 Python `tarfile` / Windows GNU tar 复核，3.10.6 tarball 实际是 **424 entries / 212 个 `._*`**，`locale/._en.json` 就在包内；macOS `bsdtar -t` 会隐藏 AppleDouble，才让 `tar -tzf` 看起来只有 212。profile 里的 212 个文件是安装 tarball 解包产物，不是旧目录复制。npm 的 `fileCount=424` 是真实值，不是 ghost 元数据。根因与修复见 EB-32。
+
+## EB-32 · 2026-11-30 · macOS tar 把扩展属性写成 AppleDouble，npm 包变成 424 entries
+
+**现象**：3.10.6 / 3.10.7 的 npm packument 显示 `fileCount=424`，但本地 `tar -tzf` 只列 212 个成员；安装后 `locale/._en.json` 触发 DSH 包元信息错误。3.10.7 的 GitHub Release 主包资产同样受影响。
+
+**根因**：macOS 上 `fs.copyFileSync()` 把源文件的 `com.apple.provenance` 扩展属性复制到 `dist/npm/package`；`tar -czf` 归档时把 xattr 写成 AppleDouble `._*` 成员。`build.mjs` 又用 `tar -tzf` 统计成员，而 Apple `bsdtar` 在列表时隐藏 AppleDouble，于是 424 被误读成 212，sidecar 检查完全失效。
+
+**证据**：
+- Python `tarfile.getnames()` / Windows GNU tar：3.10.6 与 3.10.7 均 424 entries / 212 sidecars，含 `package/locale/._en.json`。
+- macOS `tar -tzf`：同文件只列 212；`tar -tvzf` 也不显示 sidecar。
+- 3.10.8 构建设置 `COPYFILE_DISABLE=1` 后：983121 bytes / 212 entries / 0 sidecars（3.10.8 最终值以 `dist/manifest.json` 为准）。
+
+**防线**：
+- `build.mjs` 的 tar 调用设置 `COPYFILE_DISABLE=1`，从源头阻止 xattr 变 AppleDouble。
+- 发布门禁改为直接解析 gzip 后的 tar 头，跳过 PAX/GNU 扩展头，按 npm 安装器看到的真实成员统计；发现 `._*` / `.DS_Store` 直接失败。
+- `fangctl appledouble` 继续用于已安装 profile 的存量残留检查 / 隔离，但不再被当作构建门禁的替代品。
+
+**状态**：3.10.8 修复并发布。
+
+**教训**：macOS `tar -t` 不是 npm 解包视角的 ground truth；发布门禁必须用能看见 AppleDouble 的解析器。registry 的 `fileCount` 异常要先当真实信号排查，不能轻易归因于 ghost 元数据。

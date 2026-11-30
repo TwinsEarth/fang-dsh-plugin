@@ -8,8 +8,11 @@
 
 > **v3.10.5 作废**：npm 残留 staged 记录导致版本元数据存在但 tarball 404，且内容为从仓库根误打的 424 文件整仓包；该版本号不可复用，已 `npm deprecate`，全部改动以 v3.10.6 发布。
 
+> **v3.10.6 / v3.10.7 弃用**：两者 npm tarball 实际为 424 entries（212 个 AppleDouble `._*`），包含 `locale/._en.json`，会触发 DSH 包元信息错误；`fileCount=424` 不是 ghost 元数据。修复版为 v3.10.8（构建时 `COPYFILE_DISABLE=1` + 原始 tar 头门禁），3.10.6 / 3.10.7 在 npm 上标记 deprecated，GitHub `v3.10.7` tag 仅保留为历史。
+
 | 版本 | 主题 | 发布记录 | 审计 |
 |---|---|---|---|
+| v3.10.8 | 修复 macOS 构建 tarball 的 AppleDouble 污染：构建设置 `COPYFILE_DISABLE=1`，发布门禁改用原始 tar 头解析；3.10.6 / 3.10.7 弃用 | [RELEASE-v3.10.8](RELEASE-v3.10.8.md) | [AUDIT-v3.10.8](AUDIT-v3.10.8.md) |
 | v3.10.7 | `fangctl appledouble`：只读检查 `._*` / `.DS_Store`，`--fix` 隔离到可回滚目录；doctor 接入；EB-31 | [RELEASE-v3.10.7](RELEASE-v3.10.7.md) | [AUDIT-v3.10.7](AUDIT-v3.10.7.md) |
 | v3.10.6 | macOS/Safari 打开回退：无托管 Chromium 时改用系统默认浏览器，external 不污染托管统计；撤掉输入框下方「历史 N」按钮；macOS 孤儿分身按 `ps` 指纹回收 | [RELEASE-v3.10.6](RELEASE-v3.10.6.md) | [AUDIT-v3.10.6](AUDIT-v3.10.6.md) |
 | v3.10.4 | Host CDP 空值防护：采样/flush/生命周期入口安全降级；分身会话返回压缩日志字节数并以 MB 显示 | [RELEASE-v3.10.4](RELEASE-v3.10.4.md) | [AUDIT-v3.10.4](AUDIT-v3.10.4.md) |
