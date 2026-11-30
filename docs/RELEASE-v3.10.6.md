@@ -28,20 +28,20 @@
 
 ## 验证
 
-- preflight --e2e：**GREEN**（`dist/preflight.json`，2026-11-30T03:06:25Z，macOS）
+- preflight --e2e：**GREEN**（`dist/preflight.json`，2026-11-30T05:51:11Z，macOS）
 - 全量测试：1657 pass / 0 fail / 13 skip（206.5s）
 - e2e：125/125（5.8s）；路由契约 129（findings=0）；crash-safety 10/10；main-city source A、0 blocker
 - 针对性：`browser-system-fallback` 7/7；`browser-open-refusal` 4/4；`queue-journal-no-history-button` 3/3；`queue-journal-dom` 1/1（安装 jsdom 后不再 skip）；`forker` stale-PID 1/1（修复前在 macOS 为 0/1 且挂住进程，见 EB-29）
 - 五个改动文件（含 `src/plugins/forker.mjs`、`tools/e2e.mjs`）`node --check` 全部通过
 - 构建：`dist/dsh-fang-3.10.6.tgz`，992887 bytes，212 entries，SHA-256 `82696a4888bdf87ea9fc953897025f23b80d43189cfc251617e5a2d8ef80e191`
-- **本版仅本地构建与提交，未打 tag、未推送、未发布**；桌面 profile 仍加载 3.10.3，需显式安装并重启 DSH 才会生效
+- **本版已完成 npm 与 GitHub 发布**（npm `latest`=3.10.6，GitHub tag/Release `v3.10.6`）；桌面 profile 仍加载 3.10.3，需显式安装并重启 DSH 才会生效
 
 细节与风险见 `AUDIT-v3.10.6.md`。
 
-## 资产（发布后回填）
+## 资产
 
-- npm：未发布
-- GitHub Release：未发布
+- npm：`@twinsearth/fang-dsh-plugin@3.10.6`（`latest`，shasum `7786d8a29ee877e4e30488ef39770c99012d5479`）
+- GitHub Release：`v3.10.6`（tag 指向本版源码提交；资产含 tarball 与 `.sha256`）
 - tarball：`dist/dsh-fang-3.10.6.tgz`（SHA-256 见 `dist/dsh-fang-3.10.6.tgz.sha256`）
-- 子包：`dist/twinsearth-dsh-fang-queue-journal-0.1.9.tgz`（未发布）
+- 子包：`@twinsearth/dsh-fang-queue-journal@0.1.9`（已发布，shasum `cab3ca7a5b44dbdec16230b823cf46221ee21da7`）
 - 交付目录：工作树 `fang-dsh-plugin-3.10.4/`（目录名为历史基线名，版本已升至 3.10.6）

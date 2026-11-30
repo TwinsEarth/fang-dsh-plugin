@@ -17,7 +17,7 @@
 - 全量测试：1657 pass / 0 fail / 13 skip（206.5s）
 - e2e：125/125（5.8s）；路由契约：129（allowlist，findings=0）；crash-safety：10/10；main-city source：A、0 blocker
 - 构建产物：`dsh-fang-3.10.6.tgz`，992887 bytes，212 entries，SHA-256 `82696a4888bdf87ea9fc953897025f23b80d43189cfc251617e5a2d8ef80e191`
-- 策略矩阵与配置说明见 `BROWSER-OPEN-POLICY.md`；本轮未打 tag、未推送、未发布。
+- 策略矩阵与配置说明见 `BROWSER-OPEN-POLICY.md`；本版已发布 npm 3.10.6 与 GitHub `v3.10.6`。
 
 ### 边界（本版明确不做的事）
 - Safari 没有 CDP，**永远不可能**成为托管浏览器；系统浏览器通道只是「能打开」，无法采样页面/内存指标，也无法被 panic 或看门狗关闭，界面必须如实说明。

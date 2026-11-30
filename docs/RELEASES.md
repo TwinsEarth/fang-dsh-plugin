@@ -6,6 +6,8 @@
 
 > **发布门禁状态（2026-11-26）**：v3.8.5–v3.9.1 的 tarball 均走 `--skip-preflight`；`dist/manifest.json` 的 `preflight` 必须记录 `skipped:true / green:false`，不得被解读为“preflight GREEN / 发布门禁通过”。v3.8.14 未单独打 tag/发布，已作为 v3.9.0 的源码基线提升发布。真实 Windows DSH 宿主的 flush 3s 端到端、`browser-health.jsonl` 真机采样、健康预检/单 app 窗口/崩溃闩锁 E2E 仍待补跑。native helper 分版本：v3.8.5–v3.8.9 仍是 28KB/24KB 旧二进制；v3.8.10–v3.8.13 为 82KB/54KB 新 helper，其 kill-on-close 与 64MB Job/进程内存上限已于 2026-11-26 Windows 11 真机三例 PASS（证据 `docs/evidence/job-object-e2e-2026-11-26.md`）；browser Job Object 也已用 headless Edge 真机验证 root + 13 子进程全部随 helper 退出（证据 `docs/evidence/browser-job-e2e-2026-11-26.md`）。仍差的是 DSH orchestrator 拉起 browser/fork 的完整链路；Windows 上的 `E:\DB\Fang` 是独立 v3.8.3 脏工作树，不能代表 3.8.13/3.9.0 发布包。
 
+> **v3.10.5 作废**：npm 残留 staged 记录导致版本元数据存在但 tarball 404，且内容为从仓库根误打的 424 文件整仓包；该版本号不可复用，已 `npm deprecate`，全部改动以 v3.10.6 发布。
+
 | 版本 | 主题 | 发布记录 | 审计 |
 |---|---|---|---|
 | v3.10.6 | macOS/Safari 打开回退：无托管 Chromium 时改用系统默认浏览器，external 不污染托管统计；撤掉输入框下方「历史 N」按钮；macOS 孤儿分身按 `ps` 指纹回收 | [RELEASE-v3.10.6](RELEASE-v3.10.6.md) | [AUDIT-v3.10.6](AUDIT-v3.10.6.md) |
