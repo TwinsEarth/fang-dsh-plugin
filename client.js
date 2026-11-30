@@ -135,10 +135,11 @@ window.__ModuleLoader__.load({
       'explicit-choice-required': '红色/阻塞票需要逐条显式处理，不能被批量代选。',
       'session-daily-quota-exceeded': '该会话今日创建决策票已达上限；请先处理已有票，或换会话。',
       'ai-schema-invalid': 'AI 返回结构不符合 schema，已拒绝写入这张票的建议；可重试。',
-      'browser-unavailable': '没有可用的托管浏览器（Edge/Chrome）。已拒绝用外部浏览器打开分身；请安装浏览器，或把 browserPath 指向可执行文件。',
-      'managed-browser-disabled': '托管浏览器已被配置关闭。已拒绝用外部浏览器打开分身；请先启用 managedBrowser。',
+      'browser-unavailable': '没有可托管的 Chromium（Edge/Chrome/Chromium），且系统默认浏览器回退被关闭（browserSystemFallback=false）。装一个 Chromium 系浏览器，或把 browserPath 指向可执行文件，或重新开启回退。',
+      'managed-browser-disabled': '托管浏览器已被配置关闭（managedBrowser=false）。开启它，或先手动在浏览器里打开该地址。',
+      'system-browser-open-failed': '系统默认浏览器打开失败：请确认系统里有默认浏览器（macOS 的 Safari），或安装 Chrome/Edge 后重试。',
       'browser-cdp-timeout': '托管浏览器启动后没有暴露 CDP 端点，已拒绝打开；请检查浏览器进程与端口。',
-      'browser-open-failed': '托管浏览器打开失败，已拒绝回退外部浏览器；详情见通知。',
+      'browser-open-failed': '托管浏览器打开失败；查看通知里的浏览器错误，必要时改用系统默认浏览器。',
       'host-js-heap-pressure': '宿主 JS heap 已达到严重阈值：先关闭/重启宿主或减少大会话，再打开新任务；本轮不是 Commit 不足。',
       'session-footprint-pressure': 'session.v4 文件体量已达到紧急阈值：先归档或压缩过大会话，再打开新任务；本轮不是重装客户端能解决的问题。',
       'fork-url-missing': '分身没有可用的 Web URL，打开已取消。',
@@ -3147,12 +3148,16 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
 
       async function openEssenceRuntimeView(essenceId) {
         const opened = await api(`/fang/api/essence/runtime/open?essenceId=${encodeURIComponent(essenceId)}`)
+        if (opened.status === 200 && opened.body?.ok === true && opened.body?.external === true) {
+          notify('ok', '已在系统默认浏览器中打开元主 Web', `${opened.body.browserLabel || '系统默认浏览器（macOS 即 Safari）'}；该页面不在瓮城内存看门狗内。`)
+          return true
+        }
         if (opened.status === 200 && opened.body?.ok === true && opened.body?.managed === true) {
           notify('ok', '已在受控浏览器中打开元主 Web', `浏览器 PID ${opened.body.browserPid ?? '—'}；窗口纳入瓮城看门狗。`)
           return true
         }
         const code = opened.body?.error || 'browser-open-failed'
-        notify('bad', '元主 Web 打开被拒绝：没有可用的托管浏览器', failureHint(code))
+        notify('bad', '元主 Web 未能打开', failureHint(code))
         return false
       }
 
@@ -3555,8 +3560,14 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
             void refresh()
             return
           }
-          // P0: never silently fall back to window.open / the system browser.
-          notify('bad', '托管浏览器不可用，已拒绝用外部浏览器打开', result.body?.browserError || '请检查 managedBrowser / browserPath 配置。')
+          // v3.10.6：没有可托管的 Chromium 时由服务端走系统默认浏览器（macOS 即 Safari）。
+          // 这条路径没有 PID/CDP，明确告知用户它不受看门狗管理，而不是伪装成受控窗口。
+          if (result.body?.external === true) {
+            notify('ok', '已在系统默认浏览器中打开分身', `${result.body.browserLabel || '系统默认浏览器（macOS 即 Safari）'}；该页面不受瓮城内存看门狗管理。`)
+            void refresh()
+            return
+          }
+          notify('bad', '分身未能打开', result.body?.browserError || '请检查 managedBrowser / browserPath / browserSystemFallback 配置。')
           return
         }
         const code = result.body?.error || (result.status ? 'http-' + result.status : 'network')
@@ -3608,8 +3619,8 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
           })
           return
         }
-        if (code === 'browser-unavailable' || code === 'managed-browser-disabled' || code === 'browser-cdp-timeout' || code === 'browser-open-failed' || code === 'fork-url-missing') {
-          notify('bad', '打开分身被拒绝：没有可用的托管浏览器', failureHint(code))
+        if (code === 'browser-unavailable' || code === 'managed-browser-disabled' || code === 'browser-cdp-timeout' || code === 'browser-open-failed' || code === 'system-browser-open-failed' || code === 'fork-url-missing') {
+          notify('bad', '分身未能打开', failureHint(code))
           return
         }
         if (code === 'not-running') {

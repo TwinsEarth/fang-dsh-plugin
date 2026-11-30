@@ -1,9 +1,9 @@
 {
   "name": "@twinsearth/dsh-fang-queue-journal",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "private": false,
   "type": "module",
-  "description": "Composer draft/queue journal for dsh-Fang: per-session keys, immediate queue persistence, append-only history and user-confirmed recovery.",
+  "description": "Composer draft/queue journal for dsh-Fang: per-session keys, immediate queue persistence, append-only history (server-side only since 0.1.9) and user-confirmed recovery",
   "license": "AGPL-3.0-or-later",
   "author": {
     "name": "dsh-Fang contributors"
