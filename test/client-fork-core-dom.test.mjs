@@ -168,6 +168,34 @@ test('task card: 4-state status bar + 启动/一键修复 buttons render without
   assert.ok(card.querySelector('[data-fk="start:task_statusbar1"]'), '启动 action must render')
   assert.ok(card.querySelector('[data-fk="repair:task_statusbar1"]'), '一键修复 action must render')
   assert.match(card.textContent, /一键修复/)
+  assert.match(card.textContent, /体积\s+0\.00 MB/, 'volume must render as MB even when the conversation is empty')
+  assert.doesNotMatch(card.textContent, /体积\s+—/, 'volume must never fall back to a dash')
+  harness.window.close()
+})
+
+test('task card: volume renders a non-empty conversation in MB', async () => {
+  const task = {
+    taskId: 'task_volume1',
+    forkId: 'task_volume1',
+    title: '有体积分身',
+    status: 'failed',
+    phase: 'failed',
+    health: { adapter: 'n/a', error: '' },
+    adapter: { ok: false, version: '', protocol: 0, error: 'exited' },
+    port: 18001,
+    pid: null,
+    coreMode: 'stock',
+    createdAt: Date.now() - 60000,
+    updatedAt: Date.now(),
+    projectBytes: 2.5 * 1048576,
+    collaborators: [],
+    actions: {},
+  }
+  const harness = makeHarness({ tasks: [task] })
+  mountConsole(harness)
+  const doc = harness.window.document
+  const card = await waitFor(() => doc.querySelector('[data-task="task_volume1"]'))
+  assert.match(card.textContent, /体积\s+2\.50 MB/)
   harness.window.close()
 })
 

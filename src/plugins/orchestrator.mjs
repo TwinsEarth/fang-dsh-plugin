@@ -60,7 +60,7 @@ import { PreferencesStore } from '../lib/preferences.mjs'
 import { EssenceManager, OFFICIAL_ESSENCE_ID, OFFICIAL_EXPERIMENTAL_BUNDLES, NODE_COMPAT_BUNDLE, VIP_QUOTAS, ESSENCE_HARD_MAX, ESSENCE_QUOTA_DEFAULT, parsePatchEntries } from '../lib/essence.mjs'
 import { applyForkConfigLock, setProfileConfigReadonly } from '../lib/fork-config-lock.mjs'
 import { enforceCoreUiEntries } from '../lib/core-ui-plugins.mjs'
-import { ensureForkEmptySession, enforceForkSessionCap, summarizeForkSessions, FORK_SESSION_MAX, FORK_SESSION_MIN } from '../lib/fork-sessions.mjs'
+import { ensureForkEmptySession, enforceForkSessionCap, summarizeForkSessions, sumForkSessionBytes, FORK_SESSION_MAX, FORK_SESSION_MIN } from '../lib/fork-sessions.mjs'
 import { decideIdleClose } from '../lib/fork-activity.mjs'
 import { classifyCloseReason } from '../lib/browser-close-reason.mjs'
 import { effectiveBrowserAutoCloseLimits, evaluateBrowserAutoClose } from '../lib/browser-auto-close.mjs'
@@ -3428,7 +3428,7 @@ export function apply(ctx, config) {
       sessionTitle: t.importedSession?.title ?? t.seed?.title ?? '',
       startedAt: t.startedAt ?? live?.startedAt ?? null,
       updatedAt: t.updatedAt ?? live?.exitedAt ?? t.createdAt,
-      projectBytes: t.projectBytes ?? 0,
+      projectBytes: sumForkSessionBytes(t.homeDir),
       essenceId: t.essenceId ?? null,
       // 视图层才扫描会话（normalizeTask 在 apply 早期执行，不能引用后声明的 scanForkSessions）。
       sessions: (() => { const list = scanForkSessions(t); return { count: list.length, min: FORK_SESSION_MIN, max: FORK_SESSION_MAX, violation: list.length > FORK_SESSION_MAX, belowFloor: list.length < FORK_SESSION_MIN } })(),

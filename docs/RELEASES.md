@@ -12,7 +12,7 @@
 
 | 版本 | 主题 | 发布记录 | 审计 |
 |---|---|---|---|
-| v3.10.9（候选） | 移除 `@twinsearth/dsh-fang-queue-journal` 子插件，隐藏输入框下方 `恢复全部 / 队列 N / 历史 N / 清除` 恢复条；DSH 原生「队列 N」保留 | [RELEASE-v3.10.9](RELEASE-v3.10.9.md) | [AUDIT-v3.10.9](AUDIT-v3.10.9.md) |
+| v3.10.10 | 分身卡片显示真实会话日志体积（MB）；修正 `FANG_VERSION` 与包版本不一致 | [RELEASE-v3.10.10](RELEASE-v3.10.10.md) | [AUDIT-v3.10.10](AUDIT-v3.10.10.md) |
 | v3.10.8 | 修复 macOS 构建 tarball 的 AppleDouble 污染：构建设置 `COPYFILE_DISABLE=1`，发布门禁改用原始 tar 头解析；3.10.6 / 3.10.7 弃用 | [RELEASE-v3.10.8](RELEASE-v3.10.8.md) | [AUDIT-v3.10.8](AUDIT-v3.10.8.md) |
 | v3.10.7 | `fangctl appledouble`：只读检查 `._*` / `.DS_Store`，`--fix` 隔离到可回滚目录；doctor 接入；EB-31 | [RELEASE-v3.10.7](RELEASE-v3.10.7.md) | [AUDIT-v3.10.7](AUDIT-v3.10.7.md) |
 | v3.10.6 | macOS/Safari 打开回退：无托管 Chromium 时改用系统默认浏览器，external 不污染托管统计；撤掉输入框下方「历史 N」按钮；macOS 孤儿分身按 `ps` 指纹回收 | [RELEASE-v3.10.6](RELEASE-v3.10.6.md) | [AUDIT-v3.10.6](AUDIT-v3.10.6.md) |

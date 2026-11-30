@@ -1,3 +1,21 @@
+## v3.10.10（2026-12-01，发布）
+**主题：分身卡片显示真实会话日志体积（MB）；修正 `FANG_VERSION` 与包版本不一致**
+
+### 修复
+- `src/lib/fork-sessions.mjs` 新增并导出 `sumForkSessionBytes(homeDir)`：递归累加 `<home>/sessions/**/session.v4.jsonl.zstd` 的字节数；目录或会话不存在时返回 0。
+- `src/plugins/orchestrator.mjs` 的 `taskView()` 用真实会话字节和替换恒为 0 的 `projectBytes`；`GET /fang/api/tasks` 因此返回每个分身的全部会话日志体量。
+- `client.js` 的分身卡片体积改用 `formatSessionMB()`：0 显示 `0.00 MB`，非零保留两位小数 MB；不再走 `formatBytes()` 的 `<=0 → —` 分支。体积行仍在卡片展开区，折叠时不显示。
+- `src/kernel/types.mjs` 的 `FANG_VERSION` 同步为 `3.10.10`，与 `package.json` / `package-lock.json` 一致；`kernel.test.mjs`、`plugins-shape.test.mjs`、`role-extensions.test.mjs` 的硬编码版本断言同步更新。
+
+### 回归
+- `test/fork-sessions.test.mjs` 覆盖空目录、无会话、多会话累加；`test/orchestrator.test.mjs` 覆盖 `taskView.projectBytes` 来自真实会话字节；`test/client-fork-core-dom.test.mjs` 覆盖 `体积 0.00 MB` 与 `体积 2.50 MB`。
+- 定向回归：42/42 pass（kernel、plugins-shape、role-extensions、fork-sessions、client-fork-core-dom）+ orchestrator 1/1 pass；全量 preflight 与 e2e 以 `dist/preflight.json` 为准。
+
+### 边界
+- 只改显示与统计口径，不改会话日志写入、压缩和保留策略；不移动、不删除任何会话文件。
+- 体积是压缩日志文件字节和，不是解压后内存占用；按分身独立统计，不跨分身聚合。
+- 不触碰 DSH 宿主原生「队列 N」入口、其他插件或 DSH 客户端 profile。
+
 ## v3.10.9（2026-11-30，候选）
 **主题：移除 `@twinsearth/dsh-fang-queue-journal` 子插件；隐藏输入框下方的恢复条**
 

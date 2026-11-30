@@ -5765,7 +5765,7 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
         h('span', null, '对话 ' + (task.sessionTitle || '—')),
         h('span', null, '创建 ' + fmtShortClock(task.createdAt ?? task.startedAt)),
         h('span', null, '更新 ' + fmtShortClock(task.updatedAt)),
-        h('span', null, '体积 ' + formatBytes(task.projectBytes))))
+        h('span', { class: 'fork-project-size', title: '该分身全部会话日志大小' }, '体积 ' + formatSessionMB(task.projectBytes ?? 0))))
       bodyWrap.append(meta)
       const cdpTrends = renderCdpTrends(task)
       if (cdpTrends) bodyWrap.append(cdpTrends)

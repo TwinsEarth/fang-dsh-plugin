@@ -1343,6 +1343,33 @@ test('orchestrator: 方案B 分支会话不被单会话守卫隔离；激活切�
   }
 })
 
+test('orchestrator: task view reports the fork conversation bytes as projectBytes', async () => {
+  const webServer = makeWebServerStub()
+  const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'fang-project-bytes-'))
+  const ctx = makeCtx({ services: { [SERVICE.forker]: makeFakeForker(), webServer } })
+  try {
+    orchestrator.apply(ctx, {
+      dataRoot,
+      forksRoot: path.join(dataRoot, 'forks'),
+      routes: { enabled: true, prefix: '/fang' },
+      authToken: TEST_AUTH_TOKEN,
+    })
+    const svc = ctx.get(SERVICE.orchestrator)
+    const out = await svc.createTask({ title: '对话体积' })
+    const task = svc.listTasks().find((item) => item.taskId === out.taskId)
+    const before = task.projectBytes
+    assert.ok(before > 0, 'a new fork starts with one empty conversation log')
+    const sessionDir = path.join(task.homeDir, 'sessions', '--ws--', 'session-volume')
+    fs.mkdirSync(sessionDir, { recursive: true })
+    const bytes = 2 * 1024 * 1024 + 17
+    fs.writeFileSync(path.join(sessionDir, 'session.v4.jsonl.zstd'), Buffer.alloc(bytes))
+    const view = svc.listTasks().find((item) => item.taskId === task.taskId)
+    assert.equal(view.projectBytes, before + bytes)
+  } finally {
+    cleanup(ctx, dataRoot)
+  }
+})
+
 test('orchestrator: 默认元宝（计划/创建/快速派生默认使用它）', async () => {
   const webServer = makeWebServerStub()
   const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'fang-default-'))

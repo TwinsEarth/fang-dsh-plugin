@@ -17,6 +17,7 @@ import {
   enforceForkSessionCap,
   ensureForkEmptySession,
   scanForkSessions,
+  sumForkSessionBytes,
   summarizeForkSessions,
 } from '../src/lib/fork-sessions.mjs'
 
@@ -105,5 +106,18 @@ test('fork sessions: summary reports the floor for an empty fork', () => {
     assert.equal(summary.count, 0)
     assert.equal(summary.belowFloor, true)
     assert.equal(summary.violation, false)
+  })
+})
+
+test('fork sessions: volume sums every conversation log and is 0 for an empty fork', () => {
+  withHome((home) => {
+    assert.equal(sumForkSessionBytes(home), 0, 'a fork without sessions must report 0 bytes')
+    const key = encodeWorkspaceKey('E:\\GPT')
+    seedSession(home, key, 'session-volume-a', 1700000000000)
+    seedSession(home, key, 'session-volume-b', 1700000001000)
+    const expected = scanForkSessions(home).reduce((total, session) => total + session.bytes, 0)
+    assert.ok(expected > 0)
+    assert.equal(sumForkSessionBytes(home), expected)
+    assert.equal(sumForkSessionBytes(path.join(home, 'missing')), 0, 'a missing sessions root must report 0 bytes')
   })
 })

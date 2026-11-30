@@ -82,6 +82,11 @@ export function scanForkSessions(homeDir) {
   return out
 }
 
+/** Sum the bytes of all conversation logs in a fork home (0 when there are none). */
+export function sumForkSessionBytes(homeDir) {
+  return scanForkSessions(homeDir).reduce((total, session) => total + (Number(session.bytes) || 0), 0)
+}
+
 function readWorkspaceIndex(homeDir) {
   const file = path.join(String(homeDir), 'storages', 'workspace.json')
   let doc = null
