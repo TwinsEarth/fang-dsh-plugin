@@ -21,7 +21,8 @@
 - preflight --e2e：**GREEN**（2026-11-30T10:31:17Z）；1660 pass / 0 fail / 13 skip；e2e 125/125；allow-list 129 / 0；crash-safety 10/10；main-city source A / 0 blocker。
 - tarball 真实成员：**212 entries / 0 sidecars**；Python `tarfile` 复核通过，不能只用 macOS `tar -tzf`。
 - 构建：`dist/dsh-fang-3.10.8.tgz`，**983300 bytes**，SHA-256 `2efb4fe41976e321712117e5ffbc409c799293e022b2fe202446946fe273d207`。
-- npm 下载 tarball：发布后重新下载，必须 212 entries / 0 sidecars，SHA-256 与本地一致。
+- npm 3.10.8：重新下载 983300 bytes / 212 entries / 0 sidecars，SHA-256 `2efb4fe4…d207` 与本地一致，shasum `744e412f…af91`，packument `fileCount=212`；`latest=3.10.8`。
+- 3.10.6 / 3.10.7：npm deprecated 已生效，`fileCount=424` 仍为历史真实值。
 
 ## 风险与边界
 

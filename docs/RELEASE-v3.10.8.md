@@ -44,9 +44,9 @@ node tools/fangctl.mjs appledouble --profile desktop --json
 
 ## 资产
 
-- npm：`@twinsearth/fang-dsh-plugin@3.10.8`
-- GitHub Release：`v3.10.8`
-- GitHub Packages：`@twinsearth/fang-dsh-plugin@3.10.8`
+- npm：`@twinsearth/fang-dsh-plugin@3.10.8`（`latest`；983300 bytes / 212 entries / 0 sidecars；shasum `744e412f5940e3499fefea5044ac89e57362af91`；SHA-256 `2efb4fe41976e321712117e5ffbc409c799293e022b2fe202446946fe273d207`）
+- GitHub Release：`v3.10.8`（annotated tag；资产含 clean tarball、`.sha256`、queue-journal 0.1.9）
+- GitHub Packages：`@twinsearth/fang-dsh-plugin@3.10.8`（由 Release published workflow 发布，成员数见 Actions 日志）
 - 子包：`@twinsearth/dsh-fang-queue-journal@0.1.9`（本版不重复发布）
 
 ## 边界
