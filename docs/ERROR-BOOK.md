@@ -15,6 +15,16 @@
 | 5 | 涉及部署/安装前，先确认宿主是否在跑 | `Get-Process 'DeepSeek Harness'`；宿主在跑 → **禁止**替换 profile |
 | 6 | 报「已修好」前，必须给出一条**真机/真实数据**的验证证据，不接受「代码看起来对」 | — |
 
+## 0.1 红线清单（R1–R5，违反即停）
+
+| # | 红线 | 为什么 |
+|---|---|---|
+| R1 | **任何写入分身的操作，绝不能穿透到母 profile**；写 `node_modules` 前先确认目标是真实目录，不是 symlink/junction | v3.11.3 崩溃：替身包穿透母 profile，6 个核心插件行变非法插件，Host exit 1 |
+| R2 | **修复跨平台问题前必须三平台横向取证**（macOS / Windows / Linux），不能只看当前机器 | EB-34 / EB-35：把 macOS 独有问题当全部，漏掉 Windows 已发生同类事故 |
+| R3 | **改代码前先核对源码树身份**（路径、版本、分支、HEAD、脏改动），不得把旧树当发布树 | EB-36：`E:\DB\Fang` 是 v3.8.3 旧树，不是 v3.11.x 发布树 |
+| R4 | **修复完成当场登记错误本**，不得等用户提醒 | EB-37 |
+| R5 | **不碰 DSH 客户端 profile（红线）**；profile 写入（清理、恢复、升级依赖）必须用户明确授权 | 用户长期约束 |
+
 ---
 
 ## EB-01 · 2026-11-22 · 重开分身时把会话静默搬进隔离区（用户会话「丢失」）
@@ -402,10 +412,18 @@ client half 不加载，侧栏与主面板整体不出现（见 `docs/CHANGELOG.
 - `test/forker.test.mjs`：29/29（含 stop 后 `fang-meta` pid/port/url 清空）；
 - 待真机：TOFUTURE 上线后按 open-fork 链路复测。
 
+**v3.8.11 补强**：
+- `taskView()` 每次读任务同时对账 task 与 `fang-meta`：task 留死 pid/port，或 meta 仍写 running，都会清成 failed/null；
+- `reconcileOpenState()` 把 meta 端口也纳入占用探测，18000 被元主运行态占用时标 `stale-port-conflict`；
+- `route` / `routeMethods` 的 catch 返回 `route`、`method`、`requestId`，并审计 `http-handler-threw` + stack；UI 的 `detail` 不再只有通用 code；
+- `pauseOtherForks()` await `f.stop()`，关浏览器与停进程分别兜底，`fork-auto-paused` 记录 `browserCloseOk/stopOk/metaSynced`。
+- 真机 TOFUTURE 现状：`tasks.json` 该 task 仍留 `pid=20800, port=18000`，而 `fang-meta.json` 已是 `stopped/null`；v3.8.11 的 taskView 对账会在下次列表/打开时清掉这两个残留。
+
 **防线**：
 1. 打开分身前先做状态归位；被别的进程占用的端口不得复用；
 2. 任何 open/restore 的异常都必须带 `step` 和 `detail`，不允许只剩 `handler-threw`；
-3. task 状态变化必须同步 `fang-meta`，旧 pid/port 不能留给 UI。
+3. task 状态变化必须同步 `fang-meta`，旧 pid/port 不能留给 UI；
+4. 500 必须能在审计链按 `requestId` 找到 route 与 stack。
 
 ---
 
@@ -454,3 +472,193 @@ client half 不加载，侧栏与主面板整体不出现（见 `docs/CHANGELOG.
 5. 页面文件变更按 G2 处理，必须有用户明确授权、回滚方案和重启验证；不得静默改系统配置。
 
 **教训**：没有页面文件时，Windows 的 Commit 上限就是物理内存；内存压力首先表现为“文件读不出来”，不是漂亮的 OOM 提示。看门狗只能在插件加载后生效，救不了加载前的 Host；客户端按钮报错也不能拿来解释 Host 崩溃。
+
+---
+
+## EB-25 · 2026-11-30 · CDP 目标列表为 null 时读取 length，打穿 DSH Host
+
+**现象**：`crash-2026-11-29T16-12-15-356Z-host.log` 记录 Host 在 running 阶段 exit 1，首个致命异常为 `TypeError: Cannot read properties of null (reading 'length')`，堆栈是 `memoryWatchdogTick → browserWatchdogTick → sampleManagedBrowser`。
+
+**根因**：`cdpTargets()` 在 CDP HTTP 非成功、响应不是数组、fetch 异常或超时时返回 `null`；`sampleManagedBrowser()` 直接读取 `targets.length`，把一次可降级的采样失败变成未捕获异常。`flushManagedBrowser()` 与 `setManagedBrowserLifecycle()` 存在同一空值机制。
+
+**证据**：原日志命中 `src/lib/browser-guard.mjs:595`；未修复基线测试在 HTTP 503 下于 `flushManagedBrowser` 抛出同一 `TypeError`。修复后 `test/browser-guard.test.mjs` 13/13 通过，覆盖 HTTP 非成功、非数组响应、网络异常和正常空数组。
+
+**防线**：三个入口均在读取长度前显式处理 `targets === null`，返回 `browser-cdp-unavailable`；空数组仍保持原有 `no-page` / `browser-cdp-no-page` 语义，不合并两种状态。看门狗可记录采样失败并进入下一轮，而不是让 Host 退出。
+
+**状态**：代码与针对性回归已完成；尚未部署、重启、提交或发布。
+
+**教训**：内部 helper 的 nullable 返回类型是全调用点契约，不能只修日志命中的一个入口，也不能把 `null` 改成 `[]` 来掩盖“CDP 不可用”和“没有页面”的区别。
+
+---
+
+## EB-26 · 2026-11-30 · 分身会话已有字节数却被 API 丢弃，面板没有 MB 体积
+
+**现象**：Fang 面板「分身会话」只显示标题、更新时间和打开按钮，看不到会话体积。
+
+**根因**：`scanSessionDirs()` 已通过 `stat.size` 返回压缩会话日志的 `bytes`，但 `listForkSessions()` 的响应映射没有携带该字段；`renderForkSessions()` 同时没有体积节点。不是 CSS 遮挡，也不能只改前端。
+
+**证据**：未修复基线中，真实临时会话日志为 303 bytes，而 API 返回 `bytes=undefined`；DOM 回归等待 `.fork-session-size` 超时。修复后 API 返回真实字节数，1572864 bytes 在 DOM 中显示为 `1.50 MB`；对应两项测试均通过。
+
+**防线**：API 保留原始 `bytes`；前端固定按 `bytes / 1048576` 转为 MB，保留两位小数，0 bytes 也可显示为 `0.00 MB`，不混用 B/KB 自动单位。后端真实文件大小断言与前端 DOM 断言必须同时存在。
+
+**状态**：代码与针对性回归已完成；尚未部署、重启、提交或发布。
+
+**教训**：UI 缺字段时必须沿“磁盘数据 → 扫描器 → API 映射 → 前端渲染”逐段核实；只补一个格式化函数无法显示被后端丢弃的数据。
+
+## EB-27 · 2026-11-30 · macOS 上「没有可用的托管浏览器」，分身与元主 Web 都打不开
+
+**现象**：macOS 点击「打开分身」或「打开元主 Web」，报「没有可用的托管浏览器（Edge/Chrome）」/「已拒绝用外部浏览器打开分身；请安装浏览器，或把 browserPath 指向可执行文件」。机器上明明有 Safari。
+
+**根因**：`findBrowserPath()` 只扫描 Windows 的 `msedge.exe` / `chrome.exe` 路径，macOS 恒返回空；`launchTaskBrowser()` 对空路径直接判 `browser-unavailable`，路由转 503，客户端命中「托管浏览器不可用绝不回退外部浏览器」分支。元主 Web 复用同一个 `launchTaskBrowser()`，所以两条入口同时失败。Safari 没有 CDP，不能塞进托管候选，只能作为显式的非托管通道。
+
+**证据**：修复前后端代码路径逐段核对（`findBrowserPath` → `launchTaskBrowser` → `/api/tasks/open` → `openTask()`）；新增 `test/browser-system-fallback.test.mjs` 覆盖候选矩阵、`open`/`explorer.exe`/`xdg-open` 三种命令与 spawn 失败；`test/browser-open-refusal.test.mjs` 改写后仍锁住「关闭托管 = 显式错误」「客户端永不 `window.open`」。
+
+**防线**：托管与外部两条通道必须用 `managed` / `external` 字段显式区分，external 结果禁止写入 `runtimeBrowsers`、PID 表与看门狗统计；`browserSystemFallback:false` 可一键回到拒绝语义。任何「平台相关候选」都必须同时有平台矩阵测试。
+
+**状态**：代码与回归完成；未构建、未提交、未发布。
+
+**教训**：把平台假设写死在候选列表里，会把「没装某浏览器」放大成「功能整体不可用」；回退通道必须设计成可观测、可关闭、且不污染托管统计。
+
+## EB-28 · 2026-11-30 · 输入框下方长期显示「历史 N」按钮
+
+**现象**：瓮城输入框下方一直挂着「历史 N」小按钮，点开是草稿快照列表；用户不需要这个入口。
+
+**根因**：`queue-journal/client.js` 的 composer dock 无条件渲染历史按钮与快照面板，数据来自 `/fang/api/composer/journal/history`；它属于 Fang 自己的队列日志插件，不是 DSH 宿主 UI。
+
+**证据**：全仓库检索「历史」定位到该插件（`历史 ${history.length}`）；宿主 `app.asar` 内只有文档命中，无该 UI 标签。删除后 `test/queue-journal-no-history-button.test.mjs` 断言无按钮、无面板、无 `fetch(...journal/history)`，同时 `test/queue-journal-dom.test.mjs` 仍通过。
+
+**防线**：服务端 append-only 历史与路由保留（可手动兜底），只撤 UI 入口；恢复条渲染收紧为 `if (!hasEntry) return null`，避免空态占位。
+
+**状态**：代码与回归完成；未构建、未提交、未发布。
+
+**教训**：UI 冗余入口要先定位到真正渲染方，别在宿主包里猜；撤入口时保留数据面，回滚成本才低。
+
+## EB-29 · 2026-11-30 · macOS 上 stale 分身不回收，测试假失败并挂住整个测试进程
+
+**现象**：`test/forker.test.mjs` 的「stale registry PID」用例在 macOS 失败（`stopped.killed` 为 false），且失败后遗留的 fake CLI 子进程让 `node --test` 长时间不退出。
+
+**根因**：`stalePidMatchesRecord()` 只实现 PowerShell `Get-CimInstance`（Windows-only），macOS 上 spawn 失败被 catch 成 false → `staleAlive=false` → 既不回收也不计入 `killed`；`killTree()` 也没有 POSIX 的 stale 分支。
+
+**证据**：修复前单测 1 fail（`false !== true`）；补 `ps -p <pid> -o command=` 分支 + 指纹核对后 `SIGTERM`，同一用例 1 pass；陌生命令行的 PID 仍被放过（用例内含）。
+
+**防线**：任何「用命令行指纹证明身份再杀进程」的实现必须给出 Windows 与 POSIX 两套取数方式，且共用同一个 `matchesProcessIdentity` 判定；取不到命令行时 fail-closed。
+
+**状态**：代码与回归完成；未构建、未提交、未发布。
+
+**教训**：平台分支缺失不只让功能静默失效，还会把测试挂死——失败用例必须清理自己拉起的子进程。
+
+## EB-30 · 2026-11-30 · e2e 在 macOS 上「125/125 全绿」却不退出，预检只能等超时判红
+
+**现象**：`node tools/e2e.mjs` 打印 `125/125 checks passed` 后进程不退出；外层 `timeout` 280s 后以 124 结束，`preflight --e2e` 因此判 RED，尽管所有检查都通过了。
+
+**根因**：e2e 只设置 `process.exitCode` 就结束，没有强制退出；macOS 上被 `killTree` 杀掉的母体仍留下一个未关闭的 socket 句柄，事件循环不空转，进程只能等外部超时。Windows 上没有该句柄，所以历史上未暴露。
+
+**证据**：修复前 `timeout 280 node tools/e2e.mjs` → 输出 `125/125`、`EXIT=124`；在 `main()` 结束后加 `setTimeout(() => process.exit(code), 500)` → `EXIT=0`；随后 `preflight --e2e` 变 GREEN（e2e=125/125，5.8s）。
+
+**防线**：e2e 与任何“跑完就该退出”的验收脚本必须在清理后显式退出，不能依赖句柄自然释放；另需 `DSH_CLI_PATH` 指向真实 CLI（macOS 在 `~/.local/bin/dsh`），否则脚本会以 `SKIP: dsh CLI not found`（退出码 2）静默跳过。
+
+**状态**：已修复并随 v3.10.6 通过 preflight GREEN；未发布。
+
+**教训**：「测试全绿」不等于「测试进程退出」；验收脚本的退出码本身也是证据的一部分。
+
+## EB-31 · 2026-11-30 · 安装目录残留 `locale/._en.json`，DSH 报包元信息错误
+
+**现象**：装上 `@twinsearth/fang-dsh-plugin@3.10.6` 后，插件页报 `Plugin metadata ... Error: @twinsearth/fang-dsh-plugin/locale/._en.json must use a language id as its filename`。
+
+**根因**：安装目录里混入了 macOS AppleDouble 元数据文件。该文件 163 bytes，头部是 `00 05 16 07 4D 61 63 20 4F 53 20 58`（Mac OS X），不是 JSON；同一包里共有 212 个 `._*`，与 212 个包文件一一对应，时间戳早于本次安装。它们来自更早一次 macOS → Windows 的目录复制；之后 npm 覆盖安装只会替换已知文件，**不会删除包目录里的未知 `._*` 残留**。DSH 会扫描 `locale/*.json`，把 `._en.json` 当成语言文件名而拒绝整个插件元信息。
+
+**证据**：npm 3.10.6 tarball 只有 `package/locale/en.json` 与 `package/locale/zh.json`，`tar -tzf` 无任何 `._*`；安装目录的 `client.js`、`locale/en.json` SHA-256 与 tarball 完全一致；移动 212 个 `._*` 后 `locale/` 只剩 `en.json`、`zh.json`。包内 `prepack` 与 `build.mjs` 早已会清理/拒绝 sidecar，事故点是旧 profile 的存量污染。
+
+**防线**：新增 `fangctl appledouble`：默认只读扫描 profile 内 `@twinsearth/*`、`@local/*` 的 `._*` / `.DS_Store`，有残留时退出 1；`--fix` 把文件按相对路径移入 `<dataDir>/archive/appledouble/<timestamp>/`（可回滚，不直接删除）。`fangctl doctor` 增加 `appledouble` 检查项。`findAppleDouble()` / `quarantineAppleDouble()` 与 `prepack` 共用同一套判定。
+
+**状态**：代码、3 个新测试与全量测试完成（1683 tests / 1660 pass / 0 fail / 13 skip / 10 todo）；已提交，未发版。
+
+**教训**：跨 macOS/Windows 复制插件目录后，必须检查 `._*`；npm 覆盖安装不会清理未知文件。
+
+> **2026-11-30 复核修正**：上面“npm 3.10.6 tarball 干净”的结论错误。用 Python `tarfile` / Windows GNU tar 复核，3.10.6 tarball 实际是 **424 entries / 212 个 `._*`**，`locale/._en.json` 就在包内；macOS `bsdtar -t` 会隐藏 AppleDouble，才让 `tar -tzf` 看起来只有 212。profile 里的 212 个文件是安装 tarball 解包产物，不是旧目录复制。npm 的 `fileCount=424` 是真实值，不是 ghost 元数据。根因与修复见 EB-32。
+
+## EB-32 · 2026-11-30 · macOS tar 把扩展属性写成 AppleDouble，npm 包变成 424 entries
+
+**现象**：3.10.6 / 3.10.7 的 npm packument 显示 `fileCount=424`，但本地 `tar -tzf` 只列 212 个成员；安装后 `locale/._en.json` 触发 DSH 包元信息错误。3.10.7 的 GitHub Release 主包资产同样受影响。
+
+**根因**：macOS 上 `fs.copyFileSync()` 把源文件的 `com.apple.provenance` 扩展属性复制到 `dist/npm/package`；`tar -czf` 归档时把 xattr 写成 AppleDouble `._*` 成员。`build.mjs` 又用 `tar -tzf` 统计成员，而 Apple `bsdtar` 在列表时隐藏 AppleDouble，于是 424 被误读成 212，sidecar 检查完全失效。
+
+**证据**：
+- Python `tarfile.getnames()` / Windows GNU tar：3.10.6 与 3.10.7 均 424 entries / 212 sidecars，含 `package/locale/._en.json`。
+- macOS `tar -tzf`：同文件只列 212；`tar -tvzf` 也不显示 sidecar。
+- 3.10.8 构建设置 `COPYFILE_DISABLE=1` 后：983121 bytes / 212 entries / 0 sidecars（3.10.8 最终值以 `dist/manifest.json` 为准）。
+
+**防线**：
+- `build.mjs` 的 tar 调用设置 `COPYFILE_DISABLE=1`，从源头阻止 xattr 变 AppleDouble。
+- 发布门禁改为直接解析 gzip 后的 tar 头，跳过 PAX/GNU 扩展头，按 npm 安装器看到的真实成员统计；发现 `._*` / `.DS_Store` 直接失败。
+- `fangctl appledouble` 继续用于已安装 profile 的存量残留检查 / 隔离，但不再被当作构建门禁的替代品。
+
+**状态**：3.10.8 修复并发布。
+
+**教训**：macOS `tar -t` 不是 npm 解包视角的 ground truth；发布门禁必须用能看见 AppleDouble 的解析器。registry 的 `fileCount` 异常要先当真实信号排查，不能轻易归因于 ghost 元数据。
+
+## EB-33 · 2026-11-30 · 输入框下方整组队列恢复条无法关闭
+
+**现象**：Fang 输入区下方出现红框整组 `恢复全部 (2) / 队列 2 / 历史 6 / 清除`；上方 DSH 原生 `队列 8` 是另一个入口。
+
+**根因**：这组 UI 来自独立子插件 `@twinsearth/dsh-fang-queue-journal`，不是 DSH 宿主队列。主包虽然把 bundle 行写成 `disabled: true`，但 profile 仍安装并可能在自己的 `cordis.patch.yml` 里显式 `disabled: false`，client half 依旧注册；同时主包 `optionalDependencies` 会在安装时把它带回来。只改默认开关无法让已装 profile 消失。
+
+**修复**：v3.10.9 直接移除子插件——删除 `queue-journal/`、`optionalDependencies`、bundle 行与 `tools/recover-queue.mjs`；加速分身 child junction 与发布 workflow 同步去掉。服务端 journal/queue 路由保留为 503 fail-closed 兼容面。
+
+**证据**：`cordis.patch.yml` 无 `fang-queue-journal` 行；`package.json` 无该包；e2e `POST/GET /fang/api/composer/journal` 均返回 503 `queue-journal-disabled`；Windows preflight GREEN（1663 pass / 0 fail / 3 skip；e2e 125/125）。
+
+**状态**：v3.10.9 候选构建完成，未发布。
+
+**教训**：可选子插件的“默认关闭”不等于“已安装 profile 会关闭”；要彻底下线，必须同时处理依赖、bundle 行、profile 显式覆盖和发布产物。
+
+## EB-34 · 2026-12-01 · 把替身包穿透误判为 macOS 独有（红色）
+
+**现象**：v3.11.3 最初只按 macOS symlink 取证与修复，结论写成“macOS 加速核安装问题”。
+
+**根因**：只看了当前 Mac 机器；没有先问/查 Windows 是否有同类 profile。
+
+**证据**：Windows `C:\Users\<user>\.dsh\profiles\.alias-quarantine-desktop-20261201-001055` 有 71 个 `0.0.0-fang-alias` 替身包，2026-11-30 23:49 写入、12-01 00:10 隔离；含 5 个核心插件行，只缺 `dsh-user-approval`。NTFS Junction 与 POSIX symlink 写入穿透语义相同。
+
+**防线**：红线 R2；修复改为平台无关的 `lstat` + `unlink`/`rmdir` + `preserveEntries`，三平台同一套代码。
+
+**状态**：v3.11.3 修复。
+
+**教训**：目录链接不是 macOS 特性；Windows Junction 一样会写穿。
+
+## EB-35 · 2026-12-01 · 修复前未做三平台横向取证，漏掉 Windows 71 个替身包（红色）
+
+**现象**：与 EB-34 同次；用户指出 Windows 已实际发生同类事故后，才补查 Windows profile。
+
+**根因**：把“当前机器能复现”当成“问题边界”；没有按 R2 做 macOS / Windows / Linux 横向取证。
+
+**防线**：红线 R2；今后跨平台修复先列三平台取证表，再动代码。
+
+**状态**：v3.11.3 修复；Windows 证据已写入 `docs/AUDIT-v3.11.3.md`。
+
+**教训**：取证范围小于影响范围，修复就会漏平台。
+
+## EB-36 · 2026-12-01 · 改代码前未核对源码树身份，误把旧树当发布树（红色）
+
+**现象**：最初在 `E:\DB\Fang` 改代码；该树是 v3.8.3、分支 `docs/v3.8.2-release-record`、大量脏改动，不是 v3.11.x 发布树。
+
+**根因**：只按目录名 `Fang` 认树，没有核对 `package.json` 版本、分支、HEAD 与脏改动。
+
+**证据**：发布树是 `E:\DBH\fang-3.10.10-release`（v3.11.2、分支 `release/v3.11.2`）；旧树 `E:\DB\Fang` 为 v3.8.3。
+
+**防线**：红线 R3；改代码前先输出树身份四项（路径/版本/分支/HEAD）。
+
+**状态**：v3.11.3 已在正确发布树完成；旧树未再写入。
+
+**教训**：目录名不等于版本身份。
+
+## EB-37 · 2026-12-01 · 修复完成后未当场登记错误本，靠用户提醒才补（红色）
+
+**现象**：v3.11.3 代码、测试、构建完成后，没有主动写 ERROR-BOOK；用户明确不满“不要再让我一条条提醒你记录”。
+
+**根因**：把错误本当成发布文档的附属，而不是修复流程的必经步骤。
+
+**防线**：红线 R4；每个修复完成即登记，不等发布、不等用户提醒。
+
+**状态**：本条目与 EB-34～36 已补登。
+
+**教训**：错误本不是事后总结，是修复的一部分。

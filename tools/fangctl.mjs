@@ -7,6 +7,7 @@
 //   node tools/fangctl.mjs verify            # 校验审计哈希链
 //   node tools/fangctl.mjs tail [n]          # 最近 n 条审计
 //   node tools/fangctl.mjs doctor            # 环境自检（不修改任何东西）
+//   node tools/fangctl.mjs appledouble [--fix]  # 只读检查 / 隔离 macOS ._* 元数据残留
 //   node tools/fangctl.mjs restart-status    # 只读：重启守卫状态 + 授权清单摘要（--json 可机读；--url 读运行中宿主）
 //   node tools/fangctl.mjs approvals [--json] --url <host> [--token <t>]
 //   node tools/fangctl.mjs approve <source:id> --url <host> [--token <t>] [--note text]
@@ -22,6 +23,8 @@ import {
   exists, readJson, readJsonl, isLink, verifyChain, FANG_VERSION,
 } from '../src/kernel/index.mjs'
 import { readRestartStatus, clearCrashLoopSafeMode } from '../src/lib/restart-contract.mjs'
+import { findAppleDouble, quarantineAppleDouble } from './release/clean-apple-double.mjs'
+import { findAliasStubs, inspectSubagentCompat } from './release/profile-diagnostics.mjs'
 
 function parseArgs(argv) {
   const args = { _: [] }
@@ -40,6 +43,8 @@ function parseArgs(argv) {
     if (a === '--by' && argv[i + 1]) { args.by = argv[++i]; continue }
     if (a.startsWith('--by=')) { args.by = a.slice(5); continue }
     if (a === '--json') { args.json = true; continue }
+    if (a === '--fix') { args.fix = true; continue }
+    if (a === '--check') { args.check = true; continue }
     args._.push(a)
   }
   return args
@@ -312,6 +317,94 @@ function printLocalRestartStatus(status) {
   console.log('  contract   : decision-only; no execution; executed-proof = receipt execution.executed===true')
 }
 
+/** Installed @twinsearth/* and @local/* packages in a profile. */
+function profilePackageDirs(profileDir) {
+  const out = []
+  for (const scope of ['@twinsearth', '@local']) {
+    const scopeDir = path.join(profileDir, 'node_modules', scope)
+    if (!exists(scopeDir)) continue
+    let entries = []
+    try { entries = fs.readdirSync(scopeDir, { withFileTypes: true }) } catch { continue }
+    for (const entry of entries) {
+      const dir = path.join(scopeDir, entry.name)
+      let stat = null
+      try { stat = fs.statSync(dir) } catch { continue }
+      if (!stat.isDirectory()) continue
+      if (!exists(path.join(dir, 'package.json'))) continue
+      out.push({ package: `${scope}/${entry.name}`, dir })
+    }
+  }
+  return out
+}
+
+function collectAppleDouble(profileDir) {
+  const rows = []
+  for (const pkg of profilePackageDirs(profileDir)) {
+    for (const item of findAppleDouble(pkg.dir)) {
+      rows.push({ package: pkg.package, dir: pkg.dir, path: item.path, bytes: item.bytes })
+    }
+  }
+  return rows
+}
+
+function cmdAppleDouble(layout, args) {
+  const profileDir = resolveProfileDir(layout.profileTag)
+  if (!exists(profileDir)) {
+    const body = { ok: false, error: 'profile-not-found', profile: layout.profileTag, profileDir }
+    if (args.json) console.log(JSON.stringify(body, null, 2))
+    else console.error(`FAIL  appledouble          profile 不存在: ${profileDir}`)
+    return 1
+  }
+  const rows = collectAppleDouble(profileDir)
+  const fix = args.fix === true
+
+  if (!rows.length) {
+    const body = { ok: true, profile: layout.profileTag, profileDir, count: 0, files: [] }
+    if (args.json) console.log(JSON.stringify(body, null, 2))
+    else console.log(`PASS  appledouble          ${profileDir} 无 macOS ._* / .DS_Store 残留`)
+    return 0
+  }
+
+  if (!fix) {
+    const body = { ok: false, profile: layout.profileTag, profileDir, count: rows.length, files: rows.map(({ package: pkg, path: rel, bytes }) => ({ package: pkg, path: rel, bytes })) }
+    if (args.json) {
+      console.log(JSON.stringify(body, null, 2))
+    } else {
+      for (const row of rows.slice(0, 20)) console.log(`  ${row.package}/${row.path.split(path.sep).join('/')} (${row.bytes} B)`)
+      if (rows.length > 20) console.log(`  … 另有 ${rows.length - 20} 个`)
+      console.log(`FAIL  appledouble          ${rows.length} 个 macOS 元数据残留；运行 fangctl appledouble --fix 移入隔离区`)
+    }
+    return 1
+  }
+
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const destRoot = path.join(layout.dataDir, 'archive', 'appledouble', stamp)
+  const moved = []
+  const failed = []
+  for (const pkg of profilePackageDirs(profileDir)) {
+    if (!rows.some((row) => row.package === pkg.package)) continue
+    const dest = path.join(destRoot, ...pkg.package.split('/'))
+    const result = quarantineAppleDouble(pkg.dir, dest)
+    for (const item of result.moved) moved.push({ package: pkg.package, path: item.path, bytes: item.bytes })
+    for (const item of result.failed) failed.push({ package: pkg.package, path: item.path, error: item.error })
+  }
+  const body = {
+    ok: failed.length === 0,
+    profile: layout.profileTag,
+    profileDir,
+    count: rows.length,
+    moved: moved.length,
+    failed,
+    quarantine: destRoot,
+  }
+  if (args.json) console.log(JSON.stringify(body, null, 2))
+  else {
+    console.log(`FIX   appledouble          moved ${moved.length}/${rows.length} -> ${destRoot}`)
+    for (const item of failed) console.log(`  FAIL ${item.package}/${item.path}: ${item.error}`)
+  }
+  return failed.length === 0 ? 0 : 1
+}
+
 function cmdDoctor(layout) {
   const checks = []
   const check = (id, ok, detail) => checks.push({ id, ok, detail })
@@ -329,6 +422,14 @@ function cmdDoctor(layout) {
 
   const profileDir = resolveProfileDir(layout.profileTag)
   check('profile', exists(profileDir), profileDir)
+  const sidecars = collectAppleDouble(profileDir)
+  check('appledouble', sidecars.length === 0, sidecars.length ? `${sidecars.length} 个残留；运行 fangctl appledouble --fix` : '无 macOS ._* / .DS_Store 残留')
+  const aliasStubs = findAliasStubs(profileDir)
+  check('alias-stubs', aliasStubs.count === 0, aliasStubs.count ? `${aliasStubs.count} 个 0.0.0-fang-alias 替身包：${aliasStubs.names.join(', ')}（会穿透/污染母 profile）` : '无 0.0.0-fang-alias 替身包')
+  const subagent = inspectSubagentCompat({ profileDir })
+  check('subagent-compat', subagent.compatible, subagent.installed
+    ? `${subagent.reason}${subagent.command ? `；建议：${subagent.command}` : ''}`
+    : 'dsh-tool-subagent 未安装（无兼容性告警）')
   // Bundle rows do not live in cordis.patch.yml: a bundle is listed in the profile
   // package.json (dsh.profile.bundles) and contributes its own patch layer.
   let pkg = null
@@ -386,6 +487,8 @@ switch (cmd) {
   case 'verify': code = cmdVerify(layout); break
   case 'tail': code = cmdTail(layout, Number(args._[1] ?? 20)); break
   case 'doctor': code = cmdDoctor(layout); break
+  case 'appledouble':
+  case 'apple-double': code = cmdAppleDouble(layout, args); break
   case 'approvals': {
     try {
       if (args._[1] === 'drill') {
@@ -419,7 +522,7 @@ switch (cmd) {
     break
   }
   default:
-    console.log('usage: fangctl.mjs <status|forks|verify|tail [n]|doctor|restart-status [limit]|restart-safe [status|clear]|parse-url <line>|approvals [drill]|approve <source:id>|deny <source:id>> [--profile name] [--data-root dir] [--url url] [--token token] [--note text] [--by who] [--json]')
+    console.log('usage: fangctl.mjs <status|forks|verify|tail [n]|doctor|appledouble [--fix]|restart-status [limit]|restart-safe [status|clear]|parse-url <line>|approvals [drill]|approve <source:id>|deny <source:id>> [--profile name] [--data-root dir] [--url url] [--token token] [--note text] [--by who] [--json]')
     code = 64
 }
 process.exitCode = code

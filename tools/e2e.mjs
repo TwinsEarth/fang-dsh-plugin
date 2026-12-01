@@ -164,11 +164,9 @@ function makeProfile(homeRoot) {
       '            args:\n              - ' + JSON.stringify(path.join(LSP_STAGE, 'node_modules', 'typescript-language-server', 'lib', 'cli.mjs')) + '\n              - "--stdio"\n' +
       '            extensionToLanguage:\n              ".ts": typescript\n'
     : ''
-  // v3.3.3: queue-journal is disabled by default in the bundle. The e2e profile
-  // explicitly enables it so the journal/queue recovery API is exercised; the
-  // default-off + 503 path is covered by unit tests.
+  // v3.10.9: the queue-journal sub-plugin is removed from the bundle. The
+  // journal/queue routes stay registered as a fail-closed compatibility surface.
   fs.writeFileSync(path.join(profileDir, 'cordis.patch.yml'),
-    '- id: fang-queue-journal\n  disabled: false\n' +
     '- id: fang-orchestrator\n  config:\n    contract:\n      token: e2e-contract-token\n' +
     '      delegate:\n        readTimeoutMs: 100\n        maxConcurrent: 2\n' + lspDelegate +
     '        allow:\n' +
@@ -179,10 +177,13 @@ function makeProfile(homeRoot) {
   const link = path.join(profileDir, 'node_modules', '@local', 'dsh-fang')
   fs.mkdirSync(path.dirname(link), { recursive: true })
   fs.symlinkSync(ROOT, link, 'junction')
-  // The fang bundle now carries a client-side child plugin (queue journal).
-  const childLink = path.join(profileDir, 'node_modules', '@twinsearth', 'dsh-fang-queue-journal')
-  fs.mkdirSync(path.dirname(childLink), { recursive: true })
-  fs.symlinkSync(path.join(ROOT, 'queue-journal'), childLink, 'junction')
+  // cordis.patch.yml names the published package (@twinsearth/fang-dsh-plugin);
+  // the source tree is @local/dsh-fang. Alias the same root under the published
+  // name so the e2e profile can load the source bundle without a registry install.
+  const publishedLink = path.join(profileDir, 'node_modules', '@twinsearth', 'fang-dsh-plugin')
+  fs.mkdirSync(path.dirname(publishedLink), { recursive: true })
+  fs.symlinkSync(ROOT, publishedLink, 'junction')
+  // The fang bundle carries a client-side child plugin (web entry).
   const entryLink = path.join(profileDir, 'node_modules', '@twinsearth', 'dsh-fang-web-entry')
   fs.mkdirSync(path.dirname(entryLink), { recursive: true })
   fs.symlinkSync(path.join(ROOT, 'web-entry'), entryLink, 'junction')
@@ -224,7 +225,7 @@ async function main() {
   let child = null
   let stdout = ''
   let stderr = ''
-  const env = { ...process.env, DSH_HOME: homeRoot, DSH_PROFILE: 'e2e', DSH_PROFILE_DIR: profileDir, FANG_CONTRACT_TEST_HOOKS: '1' }
+  const env = { ...process.env, DSH_HOME: homeRoot, DSH_PROFILE: 'e2e', DSH_PROFILE_DIR: profileDir, FANG_CONTRACT_TEST_HOOKS: '1', FANG_INSTALL_STATS_DISABLED: '1' }
   delete env.DSH_FANG_ROLE
   delete env.DSH_FANG_TASK_ID
 
@@ -308,11 +309,11 @@ async function main() {
       method: 'POST',
       body: JSON.stringify({ key: 'e2e-journal', draft: '未发送草稿', queue: [{ text: '排队消息', at: 1 }] }),
     })
-    check('POST /fang/api/composer/journal persists draft',
-      journalSave.status === 200 && journalSave.body?.entry?.draft === '未发送草稿', `status=${journalSave.status}`)
+    check('POST /fang/api/composer/journal fails closed after queue-journal removal',
+      journalSave.status === 503 && journalSave.body?.error === 'queue-journal-disabled', `status=${journalSave.status}`)
     const journalGet = await api('/fang/api/composer/journal?key=e2e-journal')
-    check('GET /fang/api/composer/journal returns queue mirror',
-      journalGet.status === 200 && journalGet.body?.entry?.queue?.[0]?.text === '排队消息', `status=${journalGet.status}`)
+    check('GET /fang/api/composer/journal fails closed after queue-journal removal',
+      journalGet.status === 503 && journalGet.body?.error === 'queue-journal-disabled', `status=${journalGet.status}`)
     const traversalBranches = await api('/fang/api/tasks/branches?taskId=' + encodeURIComponent('../../escape'))
     check('GET /fang/api/tasks/branches traversal taskId → 404',
       traversalBranches.status === 404 && traversalBranches.body?.error === 'unknown-task',
@@ -341,6 +342,11 @@ async function main() {
       && typeof fc.forks?.stock === 'number' && typeof fc.forks?.accelerated === 'number',
       JSON.stringify({ status: forkCore.status, mode: fc.mode, sessionMode: fc.sessionMode, accel: fc.accelerated ?? null }).slice(0, 200))
     check('fork-core essence is pinned to stock', fc.essence === 'stock')
+    const installStats = await api('/fang/api/install-stats')
+    check('GET /fang/api/install-stats 200 + disabled in e2e', installStats.status === 200
+      && installStats.body?.lease?.enabled === false
+      && installStats.body?.lease?.identity === null,
+      JSON.stringify({ status: installStats.status, lease: installStats.body?.lease ?? null }).slice(0, 200))
     const modeBefore = fc.mode
     if (fc.accelerated?.installed !== true) {
       // 未安装加速核：服务端必须 fail-closed（409 + unchanged），且设置不被修改。
@@ -904,4 +910,11 @@ check('POST /fang/api/derive accepted with exactly one session',
   }
 }
 
-process.exitCode = await main()
+const e2eExitCode = await main()
+process.exitCode = e2eExitCode
+
+// v3.10.6: 在 macOS 上，母体进程被 killTree 之后仍会留下一个未关闭的 socket 句柄，
+// 于是 125/125 全绿之后进程永不退出，CI/预检只能等到超时（退出码 124）。
+// 所有检查与清理都在 main() 内完成，这里给 stdout 一点冲刷时间后强制退出，
+// 避免“全绿却挂死”把门禁判红。
+setTimeout(() => process.exit(e2eExitCode), 500)

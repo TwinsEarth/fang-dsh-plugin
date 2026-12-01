@@ -8,7 +8,7 @@
 
 | 目录 | 职责 | 入库 |
 |---|---|---|
-| `src/` `test/` `tools/` `types/` `locale/` `defaults/` `sdk/` `queue-journal/` `relay-server/` `enterprise/` `docker/` `lsp-provider*/` `web-entry/` `probes/` | 源码、测试、脚本、子包 | ✅ |
+| `src/` `test/` `tools/` `types/` `locale/` `defaults/` `sdk/` `relay-server/` `enterprise/` `docker/` `lsp-provider*/` `web-entry/` `probes/` | 源码、测试、脚本、子包 | ✅ |
 | `docs/` | 设计、发布记录、审计、迁移与会话指南 | ✅ |
 | `dist/` | 构建产物（npm tarball / manifest / preflight 报告，git 忽略） | ❌（.gitignore） |
 | `node_modules/` | 依赖（迁移时保留，保证离线可跑；换机可 `npm ci`） | ❌（.gitignore） |

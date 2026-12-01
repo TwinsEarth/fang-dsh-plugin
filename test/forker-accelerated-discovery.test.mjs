@@ -142,3 +142,43 @@ test('forker: no accelerated install keeps the explicit fail-closed error', () =
     service.dispose?.()
   })
 })
+
+test('forker: installAccelerated repairs a missing CLI under FANG_HOME', async () => {
+  const fangHome = temp('fang-home-install-')
+  const dshHome = temp('fang-home-dsh-')
+  const tools = temp('fang-fake-npm-')
+  const npmScript = path.join(tools, 'fake-npm.mjs')
+  fs.writeFileSync(npmScript, [
+    "import fs from 'node:fs'",
+    "import path from 'node:path'",
+    'const args = process.argv.slice(2)',
+    "const i = args.indexOf('--prefix')",
+    'const prefix = i >= 0 ? args[i + 1] : ""',
+    'if (!prefix) process.exit(2)',
+    "const pkgDir = path.join(prefix, 'node_modules', '@twinsearth', 'dsh')",
+    "fs.mkdirSync(path.join(pkgDir, 'lib'), { recursive: true })",
+    "fs.writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({ name: '@twinsearth/dsh', version: '3.5.0', type: 'module', exports: { '.': './lib/bin.js' } }, null, 2))",
+    "fs.writeFileSync(path.join(pkgDir, 'lib', 'bin.js'), '// fake accelerated core entry\\n')",
+    '',
+  ].join('\n'))
+  const npmBin = process.platform === 'win32' ? path.join(tools, 'fake-npm.cmd') : path.join(tools, 'fake-npm.sh')
+  if (process.platform === 'win32') {
+    fs.writeFileSync(npmBin, `@echo off\r\n"${process.execPath}" "${npmScript}" %*\r\n`)
+  } else {
+    fs.writeFileSync(npmBin, `#!/bin/sh\n"${process.execPath}" "${npmScript}" "$@"\n`)
+    fs.chmodSync(npmBin, 0o755)
+  }
+  await withEnv({ FANG_HOME: fangHome, DSH_HOME: dshHome }, async () => {
+    const service = forker.apply(makeCtx(), { forkSeed: { enabled: false }, acceleratedCliPath: '' })
+    const before = service.coreStatus()
+    assert.equal(before.accelerated.installed, false)
+    const installed = await service.installAccelerated({ npmBin })
+    assert.equal(installed.ok, true, JSON.stringify(installed).slice(0, 1000))
+    assert.equal(installed.version, '3.5.0')
+    const after = service.coreStatus()
+    assert.equal(after.accelerated.installed, true, JSON.stringify(after.accelerated))
+    assert.equal(after.accelerated.version, '3.5.0')
+    assert.equal(after.accelerated.source, 'state')
+    service.dispose?.()
+  })
+})

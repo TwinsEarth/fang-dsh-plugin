@@ -33,7 +33,6 @@ import { spawn as spawnProcess, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { createRequire } from 'node:module'
 import net from 'node:net'
 import path from 'node:path'
 import {
@@ -61,16 +60,19 @@ import {
   writeJsonAtomic,
   z,
 } from '../kernel/index.mjs'
-import { computeBackoff, planRestart, reconcileOrphans, writeForkMeta, probeHttpAlive, SUPERVISION_DEFAULTS } from '../lib/fork-supervisor.mjs'
+import { computeBackoff, evaluateCrashLoop, planRestart, reconcileOrphans, writeForkMeta, probeHttpAlive, SUPERVISION_DEFAULTS } from '../lib/fork-supervisor.mjs'
 import { applyForkConfigLock, setProfileConfigReadonly } from '../lib/fork-config-lock.mjs'
 import { runMainGate, formatGateFailure } from '../lib/main-gate.mjs'
+import { matchesProcessIdentity } from '../lib/process-identity.mjs'
 import { DEFAULT_FORK_SEED, applyForkSeedToProfile } from '../lib/fork-seed.mjs'
 import { loadAcceleratedKnownEventTypes, normalizeCoreMode, pruneAliasStubs, sanitizeAcceleratedForkSessions, writeAcceleratedForkProfile } from '../lib/accelerated-fork.mjs'
-import { OFFICIAL_EXPERIMENTAL_BUNDLES, NODE_COMPAT_BUNDLE, parsePatchEntries } from '../lib/essence.mjs'
-import { accelNodeModulesRoot, acceleratedCoreInfo, resolveAcceleratedCore } from '../lib/accelerated-install.mjs'
+import { OFFICIAL_EXPERIMENTAL_BUNDLES, NODE_COMPAT_BUNDLE, parsePatchEntries, serializePatchEntries } from '../lib/essence.mjs'
+import { DEEPSEEK_SCOPE, DSH_SCOPES, TWINSEARTH_SCOPE, engineRangeOf, normalizeProfilePackage, packageBasename, packageScope, resolveCoreScope, resolveDshVersion, resolveInstalledPackage, satisfiesDshRange, scopeVariant } from '../lib/profile-compat.mjs'
+import { accelNodeModulesRoot, acceleratedCoreInfo, installAcceleratedCore, resolveAcceleratedCore } from '../lib/accelerated-install.mjs'
 import { buildJobHostArgs, jobObjectPaths, jobObjectSummary, readJobReady, resolveJobHostPath, JOB_HEARTBEAT_GRACE_MS, JOB_HEARTBEAT_TIMEOUT_MS } from '../lib/job-object.mjs'
+import { DEFAULT_MAX_FORKS, HARD_MAX_FORKS } from '../lib/fork-capacity.mjs'
 
-/** Repository root of this plugin (used as the @local/dsh-fang junction source). */
+/** Repository root of this plugin (used as the @twinsearth/fang-dsh-plugin junction source). */
 const FANG_ROOT = (() => {
   try {
     return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -99,34 +101,53 @@ const PORT_HOST = '127.0.0.1'
 const PORT_PROBE_TIMEOUT_MS = 5000
 /** Bundle list of the clean fork profile: base + web app + this bundle (Cordis patch). */
 const CLEAN_TEMPLATE_BUNDLES = ['@twinsearth/dsh-fang-node-compat', '@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']
+/** Official DSH packages that a profile patch may legitimately name without an inspectable manifest. */
+const OFFICIAL_PATCH_BASENAMES = new Set([
+  ...OFFICIAL_EXPERIMENTAL_BUNDLES.map((name) => packageBasename(name)),
+  'dsh-base',
+  'dsh-web-app',
+  'dsh-client-ui-settings-general',
+  'dsh-host-directory-picker-browse',
+  'dsh-client-ui-directory-picker-browse',
+])
+const DEFAULT_CORE_SCOPE = DEEPSEEK_SCOPE
 
 // v3.1.0: DSH's first-run preview notice persists ui-settings-general.welcomeNoticeVersion.
 // A clean profile that omits the row leaves the config form unavailable, so 「继续」 always
 // reports "暂时无法保存确认状态". Seed the acknowledgement in every generated clean profile;
 // the fork lock then appends its own disable rows.
-const WELCOME_NOTICE_PATCH = [
-  '- id: ui-settings-general',
-  '  name: "@deepseek-ai/dsh-client-ui-settings-general"',
-  '  config:',
-  '    welcomeNoticeVersion: 2026-09-28.1',
-  '',
-].join('\n')
+export function buildWelcomeNoticePatch(scope = DEFAULT_CORE_SCOPE) {
+  const packageName = `${String(scope || DEFAULT_CORE_SCOPE)}/dsh-client-ui-settings-general`
+  return [
+    '- id: ui-settings-general',
+    `  name: "${packageName}"`,
+    '  config:',
+    '    welcomeNoticeVersion: 2026-09-28.1',
+    '',
+  ].join('\n')
+}
+
+const WELCOME_NOTICE_PATCH = buildWelcomeNoticePatch()
 
 const DEFAULTS = {
   cliPath: '',
   profileTemplate: '',
-  startTimeoutMs: 60000,
-  maxForks: 8,
+  startTimeoutMs: 120000,
+  maxForks: DEFAULT_MAX_FORKS,
+  allowMultiFork: true,
   maxLogLines: 400,
   dataRoot: '',
   portPool: { ...DEFAULT_PORT_POOL },
+  portProbeTimeoutMs: PORT_PROBE_TIMEOUT_MS,
   allocatePorts: true,
   cleanTemplate: true,
-  bundleName: '@local/dsh-fang',
+  bundleName: '@twinsearth/fang-dsh-plugin',
   forkProfileTag: 'web-base',
   jobObject: true,
   jobHeartbeatTimeoutMs: JOB_HEARTBEAT_TIMEOUT_MS,
   jobHeartbeatGraceMs: JOB_HEARTBEAT_GRACE_MS,
+  jobProcessMemoryMB: 3000,
+  jobTotalMemoryMB: 4096,
 }
 
 /** Files cloned from a (clean or mother) template profile: package.json + cordis*.yml only. */
@@ -144,17 +165,20 @@ export const Config = z
       .string()
       .default('')
       .description('母版 profile 目录：clone 源 / node_modules junction 源（cleanTemplate 时只用后者）'),
-    startTimeoutMs: z.natural().default(60000).description('等待 web URL 的启动超时（毫秒）'),
-    maxForks: z.natural().default(8).description('允许同时存活的分身上限'),
+    startTimeoutMs: z.natural().default(120000).description('等待 web URL 的启动超时（毫秒）'),
+    maxForks: z.natural().max(HARD_MAX_FORKS).default(DEFAULT_MAX_FORKS).description('允许同时存活的分身上限；普通版默认 5，硬上限 100（专业版 20 / 团队版 100 为预留档位），仍受 Commit 余量守卫限制'),
+    allowMultiFork: z.boolean().default(true).description('是否允许 maxForks>1；默认 true，仍受 Commit 余量守卫限制'),
     maxLogLines: z.natural().default(400).description('每个分身 stdout 滚动缓冲行数'),
     dataRoot: z.string().default('').description('注册表/端口表落盘根目录（空 = 仅进程内存）'),
     portPool: z
       .object({
-        start: z.number().default(DEFAULT_PORT_POOL.start).description('端口池起始（含）'),
-        end: z.number().default(DEFAULT_PORT_POOL.end).description('端口池结束（含）'),
+        start: z.natural().min(1).max(65535).default(DEFAULT_PORT_POOL.start).description('端口池起始（含，1–65535）'),
+        end: z.natural().min(1).max(65535).default(DEFAULT_PORT_POOL.end).description('端口池结束（含，1–65535；必须 >= start）'),
       })
       .default({})
       .description('确定性端口池 18000–18100'),
+    portProbeTimeoutMs: z.natural().min(1000).max(30000).default(PORT_PROBE_TIMEOUT_MS)
+      .description('端口空闲探测超时（毫秒，默认 5000；探测无响应按“不可用”处理，fail-closed）'),
     allocatePorts: z
       .boolean()
       .default(true)
@@ -163,7 +187,7 @@ export const Config = z
       .boolean()
       .default(true)
       .description('true：用内置干净模板（不继承母体脏 profile）；false：沿用 profileTemplate'),
-    bundleName: z.string().default('@local/dsh-fang').description('干净模板 profile.bundles 的第三个 bundle'),
+    bundleName: z.string().default('@twinsearth/fang-dsh-plugin').description('干净模板 profile.bundles 的第三个 bundle'),
     coreMode: z.union([z.const('stock'), z.const('accelerated')]).default('stock').description('new fork uses stock or accelerated DSH core'),
     acceleratedCliPath: z.string().default('').description('accelerated DSH CLI path'),
     forkProfileTag: z.string().default('web-base').description('干净模板 profile 标签（模板目录/缺省 profile 名）'),
@@ -173,6 +197,10 @@ export const Config = z
       .description('Job helper 判定宿主心跳失效的阈值（毫秒）；宿主冻结时据此 TerminateJobObject'),
     jobHeartbeatGraceMs: z.natural().default(JOB_HEARTBEAT_GRACE_MS)
       .description('Job helper 对心跳缺失/过期额外宽限（毫秒）'),
+    jobProcessMemoryMB: z.natural().min(0).max(16384).default(3000)
+      .description('Windows Job Object 单进程提交内存上限（MB，默认 3000，0=不限制）；由 helper 设 JOB_OBJECT_LIMIT_PROCESS_MEMORY'),
+    jobTotalMemoryMB: z.natural().min(0).max(32768).default(4096)
+      .description('Windows Job Object 整个 Job 提交内存上限（MB，0=不限制）；由 helper 设 JOB_OBJECT_LIMIT_JOB_MEMORY'),
     // v3.1.12：新机器/新用户的干净分身默认不带第三方插件；这里按“安装不激活 /
     // 安装并激活”两组清单给每个新分身装默认插件（开关可关；失败不阻塞分身启动）。
     forkSeed: z
@@ -193,6 +221,10 @@ export const Config = z
       .description('backoff cap in milliseconds'),
     backoffJitter: z.number().min(0).max(0.9).default(SUPERVISION_DEFAULTS.jitter)
       .description('backoff jitter ratio'),
+    crashWindowMs: z.natural().min(60_000).max(60 * 60 * 1000).default(SUPERVISION_DEFAULTS.crashWindowMs)
+      .description('崩溃退避窗口（毫秒）；同一 fork 在窗口内达到阈值即停止自动重开'),
+    crashThreshold: z.natural().min(1).max(10).default(SUPERVISION_DEFAULTS.crashThreshold)
+      .description('窗口内崩溃次数阈值；默认 10 分钟 2 次'),
     healthPath: z.string().default(SUPERVISION_DEFAULTS.healthPath)
       .description('HTTP liveness path (any response counts)')
   })
@@ -296,54 +328,60 @@ export function buildForkChildEnv(base = process.env, overrides = {}) {
  * the auto row and mounts the browse backend + its client surface directly; both
  * package names exist as installation dependencies of the same DSH release.
  */
-export const HEADLESS_PICKER_OVERLAY = [
-  '# dsh-Fang v3.1.7: headless web host (dsh.cmd --no-open) has no native chooser window.',
-  '# Pin the directory-picker interaction to the browser dialog.',
-  '- id: directory-picker',
-  '  disabled: true',
-  '- insert:',
-  '    - id: directory-picker-browse',
-  "      name: '@deepseek-ai/dsh-host-directory-picker-browse'",
-  '    - id: ui-directory-picker-browse',
-  "      name: '@deepseek-ai/dsh-client-ui-directory-picker-browse'",
-  '',
-].join('\n')
+export function buildHeadlessPickerOverlay({ hostScope = DEFAULT_CORE_SCOPE, clientScope = DEFAULT_CORE_SCOPE } = {}) {
+  const host = `${String(hostScope || DEFAULT_CORE_SCOPE)}/dsh-host-directory-picker-browse`
+  const client = `${String(clientScope || DEFAULT_CORE_SCOPE)}/dsh-client-ui-directory-picker-browse`
+  return [
+    '# dsh-Fang v3.1.7: headless web host (dsh.cmd --no-open) has no native chooser window.',
+    '# Pin the directory-picker interaction to the browser dialog.',
+    '- id: directory-picker',
+    '  disabled: true',
+    '- insert:',
+    '    - id: directory-picker-browse',
+    `      name: '${host}'`,
+    '    - id: ui-directory-picker-browse',
+    `      name: '${client}'`,
+    '',
+  ].join('\n')
+}
+
+export const HEADLESS_PICKER_OVERLAY = buildHeadlessPickerOverlay()
 
 /** File name of the headless launch overlay inside the fork/essence-runtime profile. */
 export const HEADLESS_PICKER_OVERLAY_FILE = 'fang-headless.patch.yml'
 
-/** Whether this DSH installation carries the browse-picker pair the overlay mounts. */
-export function headlessPickerSupported({ cliPath = '' } = {}) {
-  const names = [
-    '@deepseek-ai/dsh-host-directory-picker-browse',
-    '@deepseek-ai/dsh-client-ui-directory-picker-browse',
-  ]
-  let require = null
-  try { require = createRequire(import.meta.url) } catch { require = null }
-  const anchors = []
+function headlessPickerRoots(cliPath = '') {
+  const roots = [path.join(FANG_ROOT, 'node_modules'), path.join(FANG_ROOT, 'cli', 'node_modules')]
+  const cliRoot = accelNodeModulesRoot(cliPath)
+  if (cliRoot) roots.push(cliRoot)
   // Desktop install: <root>/resources/app.asar/dsh/node_modules (asar-aware fs in the host).
-  try { anchors.push(path.join(path.dirname(process.execPath), 'resources', 'app.asar', 'dsh', 'node_modules')) } catch { /* ignore */ }
-  // Launcher-derived install root: .../resources/runtime/cli/bin/dsh.cmd → .../resources/app.asar/dsh/node_modules
+  try { roots.push(path.join(path.dirname(process.execPath), 'resources', 'app.asar', 'dsh', 'node_modules')) } catch { /* ignore */ }
   const cli = String(cliPath ?? '').trim()
   if (cli) {
     const resources = path.resolve(path.dirname(cli), '..', '..', '..', '..', 'resources')
-    anchors.push(path.join(resources, 'app.asar', 'dsh', 'node_modules'))
+    roots.push(path.join(resources, 'app.asar', 'dsh', 'node_modules'))
   }
-  for (const name of names) {
-    let found = false
-    if (require) {
-      try { require.resolve(name); found = true } catch { /* not resolvable here */ }
-    }
-    if (!found) {
-      for (const anchor of anchors) {
-        try {
-          if (fs.existsSync(path.join(anchor, ...name.split('/'), 'package.json'))) { found = true; break }
-        } catch { /* ignore */ }
-      }
-    }
-    if (!found) return false
+  return [...new Set(roots.filter(Boolean))]
+}
+
+/** Resolve the installed scope of the browse-picker host/client pair, or null. */
+export function headlessPickerScopes({ cliPath = '', coreScope = DEFAULT_CORE_SCOPE } = {}) {
+  const roots = headlessPickerRoots(cliPath)
+  const prefer = DSH_SCOPES.includes(String(coreScope ?? '').trim()) ? String(coreScope).trim() : DEFAULT_CORE_SCOPE
+  const host = resolveInstalledPackage('dsh-host-directory-picker-browse', roots, { preferScope: prefer })
+  const client = resolveInstalledPackage('dsh-client-ui-directory-picker-browse', roots, { preferScope: prefer })
+  if (!host || !client) return null
+  return {
+    hostScope: host.name.slice(0, host.name.indexOf('/')),
+    clientScope: client.name.slice(0, client.name.indexOf('/')),
+    host: host.name,
+    client: client.name,
   }
-  return true
+}
+
+/** Whether this DSH installation carries the browse-picker pair the overlay mounts. */
+export function headlessPickerSupported({ cliPath = '', coreScope = DEFAULT_CORE_SCOPE } = {}) {
+  return headlessPickerScopes({ cliPath, coreScope }) !== null
 }
 
 /**
@@ -351,18 +389,21 @@ export function headlessPickerSupported({ cliPath = '' } = {}) {
  * `DSH_FANG_HEADLESS_PICKER_PATCH=0` opts out; an installation without the browse
  * pair keeps the DSH default (native) so an unknown-version host is not patched blind.
  * @param {string} profileDir The fork/essence-runtime profile directory.
- * @param {{cliPath?: string, supported?: boolean}} [options] The launcher the fork will
- *   be started with; `supported` overrides the installation probe (tests).
+ * @param {{cliPath?: string, supported?: boolean, hostScope?: string, clientScope?: string}} [options] The launcher
+ *   the fork will be started with; `supported`/scopes override the installation probe (tests).
  * @returns {string|null} The overlay path to pass as `--patch`, or null.
  */
-export function writeHeadlessPickerOverlay(profileDir, { cliPath = '', supported } = {}) {
+export function writeHeadlessPickerOverlay(profileDir, { cliPath = '', supported, hostScope, clientScope, coreScope = DEFAULT_CORE_SCOPE } = {}) {
   if (String(process.env.DSH_FANG_HEADLESS_PICKER_PATCH ?? '1') === '0') return null
   if (!profileDir || !exists(profileDir)) return null
-  const available = typeof supported === 'boolean' ? supported : headlessPickerSupported({ cliPath })
+  const detected = headlessPickerScopes({ cliPath, coreScope })
+  const available = typeof supported === 'boolean' ? supported : detected !== null
   if (!available) return null
+  const host = String(hostScope ?? detected?.hostScope ?? DEFAULT_CORE_SCOPE)
+  const client = String(clientScope ?? detected?.clientScope ?? DEFAULT_CORE_SCOPE)
   const file = path.join(profileDir, HEADLESS_PICKER_OVERLAY_FILE)
   try {
-    writeFileAtomic(file, HEADLESS_PICKER_OVERLAY)
+    writeFileAtomic(file, buildHeadlessPickerOverlay({ hostScope: host, clientScope: client }))
     return file
   } catch {
     return null
@@ -400,9 +441,15 @@ export function resolvePortPool(pool) {
  * bundle — nothing inherited from the mother profile.
  * @returns {{name:string, version:string, private:boolean, dsh:{profile:{bundles:string[]}}}}
  */
-export function buildTemplatePackageJson({ bundleName = DEFAULTS.bundleName, forkProfileTag = DEFAULTS.forkProfileTag } = {}) {
+export function buildTemplatePackageJson({ bundleName = DEFAULTS.bundleName, forkProfileTag = DEFAULTS.forkProfileTag, coreScope = DEFAULT_CORE_SCOPE } = {}) {
   const tag = safeProfile(forkProfileTag)
-  const bundles = [...CLEAN_TEMPLATE_BUNDLES, String(bundleName ?? '').trim() || DEFAULTS.bundleName]
+  const scope = DSH_SCOPES.includes(String(coreScope ?? '').trim()) ? String(coreScope).trim() : DEFAULT_CORE_SCOPE
+  const bundles = [
+    NODE_COMPAT_BUNDLE,
+    `${scope}/dsh-base`,
+    `${scope}/dsh-web-app`,
+    String(bundleName ?? '').trim() || DEFAULTS.bundleName,
+  ]
   return {
     name: `dsh-fang-fork-${tag}`,
     version: '1.0.0',
@@ -493,6 +540,276 @@ function probePortFree(port, { host = PORT_HOST, timeoutMs = PORT_PROBE_TIMEOUT_
   })
 }
 
+/** 2026-11-28：分阶段加载的 bundle 分组。stage 30 秒为 Fang 内置插件，60 秒为官方实验性
+ * bundle，100 秒为第三方插件；未列出的包保持立即加载。各阶段由浏览器独立定时器触发。 */
+const STAGED_LOADING_BUNDLES = [
+  {
+    delayMs: 30000,
+    bundles: ['@twinsearth/fang-dsh-plugin', '@deepseek-ai/dsh-personalized-recommendations'],
+  },
+  {
+    delayMs: 60000,
+    // 用户把个性化推荐归入内置插件；官方实验集合的其余 14 个 bundle 才延迟 60 秒。
+    bundles: OFFICIAL_EXPERIMENTAL_BUNDLES.filter(name => name !== '@deepseek-ai/dsh-personalized-recommendations'),
+  },
+  {
+    delayMs: 100000,
+    bundles: [
+      'dshmarket',
+      '@twinsearth/w2m-dsh-plugin',
+      '@twinsearth/dsh-im2a-plugin',
+      '@openviking/dsh-memory-plugin',
+      '@twinsearth/ai-prison-dsh-plugin',
+      '@twinsearth/dsh-2xray',
+      '@twinsearth/dsh-master',
+      '@michengai/dsh-agency-agents',
+      'dsh-better-sidebar',
+      'dsh-context',
+      '@liustack/modlens',
+      '@liustack/modsearch',
+    ],
+  },
+]
+
+/** Only bare package roots are configurable; subpath rows and cordis groups are server entries. */
+function barePackageName(value) {
+  const name = String(value ?? '').trim()
+  if (!name || name.startsWith('cordis:')) return null
+  if (name.startsWith('@')) {
+    const parts = name.split('/')
+    return parts.length === 2 && parts[0].length > 1 && parts[1] ? name : null
+  }
+  return name.includes('/') ? null : name
+}
+
+function packageScopeVariant(name) {
+  if (name.startsWith('@twinsearth/')) return `@deepseek-ai/${name.slice('@twinsearth/'.length)}`
+  if (name.startsWith('@deepseek-ai/')) return `@twinsearth/${name.slice('@deepseek-ai/'.length)}`
+  return null
+}
+
+function packageRoots(profileDir, cliPath = '', extraRoots = []) {
+  const roots = new Set([
+    path.join(String(profileDir), 'node_modules'),
+    path.join(FANG_ROOT, 'node_modules'),
+    path.join(FANG_ROOT, 'cli', 'node_modules'),
+    path.join(FANG_ROOT, '..', 'cli', 'node_modules'),
+  ])
+  for (const root of Array.isArray(extraRoots) ? extraRoots : []) {
+    if (root) roots.add(String(root))
+  }
+  const cliRoot = accelNodeModulesRoot(cliPath)
+  if (cliRoot) roots.add(cliRoot)
+  return [...roots]
+}
+
+function installedScopeFor(name, roots = [], fallback = DEFAULT_CORE_SCOPE) {
+  const found = resolveInstalledPackage(name, roots, { preferScope: fallback })
+  return found ? found.name.slice(0, found.name.indexOf('/')) : fallback
+}
+
+function bundlePatchCandidates(profileDir, bundleName, cliPath = '') {
+  const names = [bundleName]
+  const variant = packageScopeVariant(bundleName)
+  if (variant) names.push(variant)
+  const candidates = []
+  for (const root of packageRoots(profileDir, cliPath)) for (const name of names) candidates.push(path.join(root, name, 'cordis.patch.yml'))
+  return candidates
+}
+
+/** Whether a package declares a web client half; undefined when no installed manifest can answer. */
+function packageClientDeclared(profileDir, cliPath, packageName) {
+  for (const root of packageRoots(profileDir, cliPath)) {
+    const manifestPath = path.join(root, packageName, 'package.json')
+    if (!exists(manifestPath)) continue
+    const pkg = readJson(manifestPath, null)
+    if (!pkg) return undefined
+    const client = pkg.dsh && typeof pkg.dsh === 'object' ? pkg.dsh.client : undefined
+    return client !== null && typeof client === 'object' && client.platform === 'web'
+  }
+  return undefined
+}
+
+/** Read one bundle patch and return every bare package name it mounts (both scope variants). */
+function bundlePackageNames(profileDir, bundleName, cliPath = '', coreScope = DEFAULT_CORE_SCOPE) {
+  const found = new Set()
+  for (const candidate of bundlePatchCandidates(profileDir, bundleName, cliPath)) {
+    if (!exists(candidate)) continue
+    try {
+      const text = fs.readFileSync(candidate, 'utf8')
+      for (const match of text.matchAll(/^\s*name:\s*['"]?([^'"\n]+)['"]?\s*$/gm)) {
+        const name = barePackageName(match[1])
+        if (!name) continue
+        found.add(name)
+        const variant = packageScopeVariant(name)
+        if (variant) found.add(variant)
+      }
+    } catch {
+      // An unreadable bundle patch simply contributes no names; startup handles it.
+    }
+  }
+  // A non-bundle plugin (for example a direct profile dependency) has no
+  // patch file but can still declare its own browser half.
+  for (const name of [bundleName, packageScopeVariant(bundleName)]) {
+    if (!name) continue
+    if (packageClientDeclared(profileDir, cliPath, name) !== true) continue
+    found.add(name)
+  }
+  // Keep only rows with a browser half. A scope variant absent from this
+  // install is kept when its counterpart declares one, so stock and
+  // accelerated package names both match.
+  const officialCanonical = new Set(OFFICIAL_EXPERIMENTAL_BUNDLES.flatMap((name) => [
+    name,
+    scopeVariant(name, DEEPSEEK_SCOPE),
+    scopeVariant(name, TWINSEARTH_SCOPE),
+  ]))
+  return [...found].filter((name) => {
+    if (officialCanonical.has(name) && packageScope(name) !== coreScope) return false
+    const declared = packageClientDeclared(profileDir, cliPath, name)
+    if (declared !== undefined) return declared
+    const variant = packageScopeVariant(name)
+    return variant !== null && packageClientDeclared(profileDir, cliPath, variant) === true
+  })
+}
+
+/**
+ * 2026-11-28：为 fork profile 生成 DSH client-modules 的 stagedLoading 配置。
+ * 从每个 bundle 的 cordis.patch.yml 读取客户端包名，避免硬编码 15 个实验 bundle
+ * 的 package 清单随版本漂移；读不到的 bundle 不会贡献任何行。
+ * @param {string} profileDir
+ * @returns {{stages: Array<{delayMs:number, packages:string[]}>, counts: number[]}}
+ */
+export function buildStagedLoadingConfig(profileDir, cliPath = '', coreScope = DEFAULT_CORE_SCOPE) {
+  const scope = DSH_SCOPES.includes(String(coreScope ?? '').trim()) ? String(coreScope).trim() : DEFAULT_CORE_SCOPE
+  const assigned = new Set()
+  const stages = STAGED_LOADING_BUNDLES.map(({ delayMs, bundles }) => {
+    const packages = [...new Set(bundles.flatMap((name) => bundlePackageNames(profileDir, name, cliPath, scope)))]
+      .filter((name) => !assigned.has(name))
+    for (const name of packages) assigned.add(name)
+    return { delayMs, packages }
+  }).filter((stage) => stage.packages.length > 0)
+  return { stages, counts: stages.map((stage) => stage.packages.length) }
+}
+
+
+/** 2026-11-28：把分阶段加载配置合并进 profile 的 modules patch 行；stock/accelerated 都执行。 */
+export function applyForkStagedLoadingSurface(profileDir, cliPath = '', coreScope = '') {
+  try {
+    const patchFile = path.join(String(profileDir), 'cordis.patch.yml')
+    const entries = parsePatchEntries(exists(patchFile) ? fs.readFileSync(patchFile, 'utf8') : '').entries
+    const roots = packageRoots(profileDir, cliPath)
+    const scope = DSH_SCOPES.includes(String(coreScope ?? '').trim())
+      ? String(coreScope).trim()
+      : resolveCoreScope({ profileDir, roots, fallback: DEFAULT_CORE_SCOPE })
+    const staged = buildStagedLoadingConfig(profileDir, cliPath, scope)
+    if (staged.stages.length === 0) return { ok: true, skipped: 'no-stage-packages', stagedLoading: staged }
+    const modulesEntry = entries.find((entry) => String(entry?.id ?? '') === 'modules')
+    if (modulesEntry) {
+      modulesEntry.config = { ...(modulesEntry.config ?? {}), stagedLoading: staged.stages }
+    } else {
+      entries.push({ id: 'modules', config: { stagedLoading: staged.stages } })
+    }
+    fs.writeFileSync(patchFile, `${JSON.stringify(entries, null, 2)}\n`, 'utf8')
+    return { ok: true, stagedLoading: staged }
+  } catch (error) {
+    return { ok: false, error: String(error?.message ?? error) }
+  }
+}
+
+/**
+ * v3.10.2: normalize package names inside the profile's cordis.patch.yml.
+ * A patch row whose package cannot resolve against the core that will launch is
+ * as fatal as a stale bundle, so rows are remapped, dropped, or engines-checked
+ * with the same policy as profile bundles.
+ */
+export function normalizeProfilePatchScope(profileDir, { roots = [], dshVersion = '', coreScope = DEFAULT_CORE_SCOPE } = {}) {
+  const patchFile = path.join(String(profileDir), 'cordis.patch.yml')
+  if (!exists(patchFile)) return { ok: true, changed: false, dropped: [] }
+  const parsed = parsePatchEntries(fs.readFileSync(patchFile, 'utf8'))
+  if (parsed.errors?.length) return { ok: false, error: 'patch-parse-failed', detail: parsed.errors.join('; ') }
+  const dropped = []
+  let changed = false
+  const normalizeEntry = (entry) => {
+    if (!entry || typeof entry !== 'object') return { keep: true, entry }
+    const name = String(entry.name ?? '').trim()
+    if (name && DSH_SCOPES.includes(packageScope(name))) {
+      const scope = packageScope(name)
+      let target = ''
+      if (coreScope === TWINSEARTH_SCOPE) {
+        const installed = resolveInstalledPackage(name, roots, { preferScope: TWINSEARTH_SCOPE })
+        if (installed) target = installed.name
+        else {
+          dropped.push(name)
+          return { keep: false, entry }
+        }
+      } else if (scope === DEEPSEEK_SCOPE) {
+        target = name
+      } else {
+        const installed = resolveInstalledPackage(name, roots, { preferScope: DEEPSEEK_SCOPE })
+        if (installed) target = installed.name
+        else if (OFFICIAL_PATCH_BASENAMES.has(packageBasename(name))) target = scopeVariant(name, DEEPSEEK_SCOPE)
+        else if (resolveInstalledPackage(name, roots, { preferScope: TWINSEARTH_SCOPE })) target = name
+        else {
+          dropped.push(name)
+          return { keep: false, entry }
+        }
+      }
+      if (target && target !== name) {
+        entry.name = target
+        changed = true
+      }
+      let inspected = resolveInstalledPackage(entry.name, roots, { preferScope: coreScope })
+      if (!inspected) inspected = resolveInstalledPackage(entry.name, roots, { preferScope: packageScope(entry.name) })
+      const engine = engineRangeOf(inspected?.pkg)
+      if (engine && dshVersion && !satisfiesDshRange(dshVersion, engine)) {
+        dropped.push(`${entry.name} (engines.dsh ${engine} vs ${dshVersion})`)
+        return { keep: false, entry }
+      }
+    }
+    if (Array.isArray(entry.insert)) {
+      const kept = []
+      for (const child of entry.insert) {
+        const normalized = normalizeEntry(child)
+        if (normalized.keep) kept.push(normalized.entry)
+        else changed = true
+      }
+      if (kept.length !== entry.insert.length) changed = true
+      entry.insert = kept
+    }
+    return { keep: true, entry }
+  }
+  const kept = []
+  for (const entry of parsed.entries) {
+    const normalized = normalizeEntry(entry)
+    if (normalized.keep) kept.push(normalized.entry)
+    else changed = true
+  }
+  if (changed) fs.writeFileSync(patchFile, serializePatchEntries(kept), 'utf8')
+  return { ok: true, changed, dropped }
+}
+
+/**
+ * v3.10.2: enforce one bundle compatibility policy for every spawn path:
+ * - map known DSH bundles to the installed @deepseek-ai / @twinsearth scope;
+ * - drop bundles whose package is absent from an inspectable install;
+ * - drop third-party bundles whose engines.dsh rejects the installed runtime.
+ * Stock official bundles are trusted when app.asar hides their manifests.
+ */
+export function applyForkProfileCompatibility(profileDir, { roots = [], dshVersion = '', coreScope = DEFAULT_CORE_SCOPE, bundleName = DEFAULTS.bundleName } = {}) {
+  const trustedNames = [...OFFICIAL_EXPERIMENTAL_BUNDLES]
+  const result = normalizeProfilePackage({ profileDir, roots, dshVersion, coreScope, trustedNames })
+  const patch = normalizeProfilePatchScope(profileDir, { roots, dshVersion, coreScope })
+  return {
+    ...result,
+    coreScope,
+    dshVersion,
+    patchChanged: patch.changed === true,
+    patchDropped: patch.dropped ?? [],
+    ok: result.ok === true && patch.ok === true,
+    error: result.error ?? patch.error ?? null,
+  }
+}
+
 export function apply(ctx, config) {
   // v2 deployment matrix: forker is a mother-only organ. Must be the FIRST statement —
   // in a fork role nothing (service / timer / dir) may be created.
@@ -501,12 +818,14 @@ export function apply(ctx, config) {
   if (!gate.active) return
 
   const rawConfig = { ...DEFAULTS, ...(config ?? {}) }
-  const portPool = resolvePortPool(rawConfig.portPool) ?? { ...DEFAULT_PORT_POOL }
+  const portPool = resolvePortPool(rawConfig.portPool)
+  if (!portPool) throw new Error('invalid portPool: start/end must be integers within 1..65535 and start <= end')
   const allocatePorts = rawConfig.allocatePorts !== false
   const cleanTemplate = rawConfig.cleanTemplate !== false
   const bundleName = String(rawConfig.bundleName ?? DEFAULTS.bundleName).trim() || DEFAULTS.bundleName
   const forkProfileTag = safeProfile(rawConfig.forkProfileTag)
   const cfg = { ...rawConfig, portPool, allocatePorts, cleanTemplate, bundleName, forkProfileTag }
+  const probePort = (port) => probePortFree(port, { timeoutMs: cfg.portProbeTimeoutMs })
   // 运行时 supervise 开关：patch/config 的初值 + 可在不重启宿主的情况下切换（UI/API）。
   let runtimeSupervise = cfg.supervise === true
 
@@ -630,6 +949,9 @@ export function apply(ctx, config) {
     exitedAt: rec.exitedAt ?? null,
     exit: rec.exit ?? null,
     lastError: rec.lastError ?? null,
+    crashCount: rec.crashCount ?? 0,
+    crashTimes: Array.isArray(rec.crashTimes) ? rec.crashTimes.slice(-10) : [],
+    quarantined: rec.quarantined ?? null,
     jobObject: jobObjectSummary(rec.jobObject),
   })
 
@@ -778,7 +1100,7 @@ export function apply(ctx, config) {
       if (portTable.has(port)) continue
       let free = false
       try {
-        free = await probePortFree(port)
+        free = await probePort(port)
       } catch {
         free = false
       }
@@ -798,15 +1120,90 @@ export function apply(ctx, config) {
     }
   }
 
+  /**
+   * Identity probe for a registry record loaded from disk.
+   * A persisted `rec.pid` has no child handle and may have been recycled by the
+   * OS between sessions; killing by PID alone could hit an unrelated process.
+   * Fail-closed: unreadable/empty row means "do not kill".
+   *
+   * Windows reads the CommandLine via CIM; macOS/Linux use `ps -p <pid> -o command=`
+   * (v3.10.6: without the POSIX branch every stale reclaim on macOS silently
+   * reported killed:false and left orphan forks running).
+   */
+  const stalePidMatchesRecord = (rec) => {
+    const pid = Number(rec?.pid)
+    if (!Number.isInteger(pid) || pid <= 0) return false
+    if (process.platform !== 'win32') return stalePidMatchesRecordPosix(rec, pid)
+    const script = [
+      `Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}" |`,
+      '  Select-Object ProcessId,CommandLine |',
+      '  ConvertTo-Json -Compress',
+    ].join('\n')
+    try {
+      const out = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], {
+        encoding: 'utf8', timeout: 3000, windowsHide: true, maxBuffer: 1024 * 1024,
+      })
+      const text = String(out?.stdout ?? '').trim()
+      if (!text) return false
+      const raw = JSON.parse(text)
+      const row = {
+        pid: Number(raw?.ProcessId ?? raw?.pid),
+        commandLine: String(raw?.CommandLine ?? raw?.commandLine ?? ''),
+        createdAt: raw?.CreationDate ? Date.parse(raw.CreationDate) : null,
+      }
+      return matchesProcessIdentity(row, {
+        pid,
+        taskId: rec.forkId,
+        profile: rec.profile,
+        port: rec.port,
+      }).ok === true
+    } catch {
+      return false
+    }
+  }
+
+  /** POSIX identity probe: argv from `ps`, same fail-closed matching rules. */
+  const stalePidMatchesRecordPosix = (rec, pid) => {
+    try {
+      const out = spawnSync('ps', ['-p', String(pid), '-o', 'command='], {
+        encoding: 'utf8', timeout: 3000, maxBuffer: 1024 * 1024,
+      })
+      const commandLine = String(out?.stdout ?? '').trim()
+      if (!commandLine) return false
+      return matchesProcessIdentity({ pid, commandLine, createdAt: null }, {
+        pid,
+        taskId: rec.forkId,
+        profile: rec.profile,
+        port: rec.port,
+      }).ok === true
+    } catch {
+      return false
+    }
+  }
+
   /** Windows: taskkill /PID <pid> /T /F kills the whole tree (electron children too). */
-  const killTree = (rec) => {
+  const killTree = (rec, { identityVerified = false } = {}) => {
     const pid = rec?.pid ?? rec?.child?.pid ?? null
     if (process.platform === 'win32' && pid) {
+      // A live child still has rec.child; a stale registry row loaded after a host
+      // restart does not. Only the latter needs (and gets) a sync PID fingerprint.
+      if (!rec?.child && !identityVerified && !stalePidMatchesRecord(rec)) return false
       try {
         const res = spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 10000 })
         if (res && res.status === 0) return true
       } catch {
         /* fall through to child.kill */
+      }
+    }
+    if (process.platform !== 'win32' && pid && !rec?.child) {
+      // v3.10.6: stale registry row on macOS/Linux — same fail-closed fingerprint,
+      // then a direct SIGTERM (there is no taskkill tree here).
+      if (!identityVerified && !stalePidMatchesRecord(rec)) return false
+      try {
+        process.kill(pid, 'SIGTERM')
+        return true
+      } catch {
+        return false
       }
     }
     try {
@@ -824,6 +1221,24 @@ export function apply(ctx, config) {
     const resolved = path.resolve(homeDir)
     const root = path.parse(resolved).root
     return resolved !== root && resolved.length > root.length + 1
+  }
+
+  // Windows releases the Job helper's job-object.log a few hundred ms after
+  // taskkill returns. A single removeTree therefore reported removed:true while
+  // leaving `run/job-object.log` behind (forker tests caught it). Retry briefly so
+  // reap is truthful; stop blocking after the budget and return the real state.
+  const sleepSync = (ms) => {
+    try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } catch { /* non-shared fallback */ }
+  }
+  const removeHomeTree = (homeDir, { attempts = 20, delayMs = 100 } = {}) => {
+    let removed = false
+    for (let i = 0; i < attempts; i += 1) {
+      if (!exists(homeDir)) return true
+      removed = removeTree(homeDir)
+      if (!exists(homeDir)) return true
+      if (i < attempts - 1) sleepSync(delayMs)
+    }
+    return removed && !exists(homeDir)
   }
 
   // ───────────────────────────── clean template ─────────────────────────────
@@ -844,13 +1259,20 @@ export function apply(ctx, config) {
     const warnings = []
     try {
       ensureDir(templateDir)
+      const coreScope = DSH_SCOPES.includes(String(opts.coreScope ?? '').trim())
+        ? String(opts.coreScope).trim()
+        : DEFAULT_CORE_SCOPE
+      const settingsScope = DSH_SCOPES.includes(String(opts.settingsScope ?? '').trim())
+        ? String(opts.settingsScope).trim()
+        : coreScope
       writeJsonAtomic(
         path.join(templateDir, 'package.json'),
-        buildTemplatePackageJson({ bundleName: cfg.bundleName, forkProfileTag: cfg.forkProfileTag }),
+        buildTemplatePackageJson({ bundleName: cfg.bundleName, forkProfileTag: cfg.forkProfileTag, coreScope }),
       )
       files.push('package.json')
       for (const name of ['cordis.yml', 'cordis.patch.yml']) {
-        writeFileAtomic(path.join(templateDir, name), name === 'cordis.patch.yml' ? WELCOME_NOTICE_PATCH : '[]\n')
+        const content = name === 'cordis.patch.yml' ? buildWelcomeNoticePatch(settingsScope) : '[]\n'
+        writeFileAtomic(path.join(templateDir, name), content)
         files.push(name)
       }
       const srcRaw = String(opts.nodeModulesSource ?? '').trim()
@@ -996,9 +1418,20 @@ export function apply(ctx, config) {
     } else if (useCleanTemplate) {
       // Forker-owned clean template: never written into the mother profile directory.
       const cleanDir = path.join(homeDir, 'templates', forkProfileTag)
+      // v3.10.2: the template core must use the same scope as the installation the
+      // fork will launch against. Core mode is authoritative; the source profile's
+      // core bundle is used only when no usable mode reached this layer.
+      const templateRoots = packageRoots(sourceTemplateDir, cfg.cliPath, [nodeModulesSource])
+      const detectedScope = resolveCoreScope({ profileDir: sourceTemplateDir, roots: templateRoots, fallback: DEFAULT_CORE_SCOPE })
+      const coreScope = coreMode === 'accelerated'
+        ? TWINSEARTH_SCOPE
+        : (detectedScope === TWINSEARTH_SCOPE ? DEEPSEEK_SCOPE : detectedScope)
+      const settingsScope = installedScopeFor('dsh-client-ui-settings-general', templateRoots, coreScope)
       const ensured = ensureTemplate({
         templateDir: cleanDir,
         nodeModulesSource: exists(nodeModulesSource) ? nodeModulesSource : '',
+        coreScope,
+        settingsScope,
       })
       if (!ensured.ok) {
         return {
@@ -1071,6 +1504,7 @@ export function apply(ctx, config) {
       status: FORK_STATUS.PROVISIONING,
       exit: null,
       lastError: null,
+      quarantined: null,
     })
     records.set(forkId, rec)
     persist()
@@ -1092,6 +1526,8 @@ export function apply(ctx, config) {
       forkId: rec.forkId, status: rec.status, pid: rec.pid ?? null, port: rec.port ?? null,
       url: rec.url ?? null, profile: rec.profile ?? null,
       crashCount: rec.crashCount ?? 0, restartCount: rec.restartCount ?? 0,
+      crashTimes: Array.isArray(rec.crashTimes) ? rec.crashTimes.slice(-10) : [],
+      quarantined: rec.quarantined ?? null,
       lastError: rec.lastError ?? null, startedAt: rec.startedAt ?? null,
       exitedAt: rec.exitedAt ?? null, restartScheduledAt: rec.restartScheduledAt ?? null,
       jobObject: jobObjectSummary(rec.jobObject),
@@ -1100,8 +1536,11 @@ export function apply(ctx, config) {
   }
 
 /** 2026-11-22：任何 stock 分身启动前都补齐官方 15 个实验性 bundle（不依赖 orchestrator 的
- * post-provision 步骤；修复 repair/restore 重新 provision 后实验性全关的回归）。 */
-function applyForkExperimentalSurface(profileDir) {
+ * post-provision 步骤；修复 repair/restore 重新 provision 后实验性全关的回归）。
+ * v3.10.2: bundle names follow the installed core scope; packages absent from an
+ * inspectable accelerated install are not added. Stock app.asar officially trusts
+ * the profile's @deepseek-ai scope because its manifests are not on disk. */
+function applyForkExperimentalSurface(profileDir, { roots = [], coreScope = DEFAULT_CORE_SCOPE, dshVersion = '' } = {}) {
   try {
     const pkgFile = path.join(String(profileDir), 'package.json')
     const patchFile = path.join(String(profileDir), 'cordis.patch.yml')
@@ -1111,9 +1550,21 @@ function applyForkExperimentalSurface(profileDir) {
     pkg.dsh.profile = pkg.dsh.profile && typeof pkg.dsh.profile === 'object' ? pkg.dsh.profile : {}
     const bundles = Array.isArray(pkg.dsh.profile.bundles) ? [...pkg.dsh.profile.bundles] : []
     pkg.dependencies = pkg.dependencies && typeof pkg.dependencies === 'object' ? pkg.dependencies : {}
-    pkg.dependencies[NODE_COMPAT_BUNDLE] = '^0.1.0'
-    if (!bundles.includes(NODE_COMPAT_BUNDLE)) bundles.unshift(NODE_COMPAT_BUNDLE)
-    for (const name of OFFICIAL_EXPERIMENTAL_BUNDLES) if (!bundles.includes(name)) bundles.push(name)
+    pkg.dependencies[NODE_COMPAT_BUNDLE] = pkg.dependencies[NODE_COMPAT_BUNDLE] ?? '^0.1.0'
+    const compat = resolveInstalledPackage(NODE_COMPAT_BUNDLE, roots, { preferScope: TWINSEARTH_SCOPE })
+    if (compat && !bundles.includes(compat.name)) bundles.unshift(compat.name)
+    const installedOfficial = []
+    const dropped = []
+    for (const canonical of OFFICIAL_EXPERIMENTAL_BUNDLES) {
+      const installed = resolveInstalledPackage(scopeVariant(canonical, coreScope), roots, { preferScope: coreScope })
+      const actual = installed?.name ?? (coreScope === DEEPSEEK_SCOPE ? scopeVariant(canonical, DEEPSEEK_SCOPE) : '')
+      if (!actual) {
+        dropped.push({ name: canonical, reason: 'bundle-not-installed' })
+        continue
+      }
+      installedOfficial.push(actual)
+      if (!bundles.includes(actual)) bundles.push(actual)
+    }
     pkg.dsh.profile.bundles = bundles
     writeJsonAtomic(pkgFile, pkg)
     // 把 node-compat 实际安装到 fork profile；否则 DSH 会跳过第一个 bundle。
@@ -1129,15 +1580,21 @@ function applyForkExperimentalSurface(profileDir) {
       ensureDir(path.dirname(compatTarget))
       copyTree(compatSource, compatTarget)
     }
+    const canonicalSet = new Set(OFFICIAL_EXPERIMENTAL_BUNDLES.flatMap((name) => [name, scopeVariant(name, TWINSEARTH_SCOPE), scopeVariant(name, DEEPSEEK_SCOPE)]))
     const entries = parsePatchEntries(exists(patchFile) ? fs.readFileSync(patchFile, 'utf8') : '').entries
-    const kept = entries.filter((entry) => !OFFICIAL_EXPERIMENTAL_BUNDLES.includes(String(entry?.name ?? '')))
-    for (const name of OFFICIAL_EXPERIMENTAL_BUNDLES) kept.push({ id: `official-exp-${name.slice(-8)}`, name, disabled: false })
+    const kept = entries.filter((entry) => {
+      const id = String(entry?.id ?? '')
+      const name = String(entry?.name ?? '')
+      return !id.startsWith('official-exp-') && !canonicalSet.has(name)
+    })
+    for (const name of installedOfficial) kept.push({ id: `official-exp-${name.slice(-8)}`, name, disabled: false })
     fs.writeFileSync(patchFile, `${JSON.stringify(kept, null, 2)}\n`, 'utf8')
-    return { ok: true, bundles: OFFICIAL_EXPERIMENTAL_BUNDLES.length }
+    return { ok: true, coreScope, dshVersion, bundles: installedOfficial.length, dropped }
   } catch (error) {
     return { ok: false, error: String(error?.message ?? error) }
   }
 }
+
   const spawn = async (opts = {}) => {
     ensureRegistry()
     ensurePorts()
@@ -1186,10 +1643,22 @@ function applyForkExperimentalSurface(profileDir) {
     if (previous && (previous.running || previous.child || previous.starting)) {
       return { forkId, ok: false, error: 'already-running', pid: previous.pid ?? null }
     }
-    const maxForks = Math.max(1, Math.floor(Number(cfg.maxForks) || DEFAULTS.maxForks))
+    const maxForks = cfg.allowMultiFork === true
+      ? Math.max(1, Math.min(62, Math.floor(Number(cfg.maxForks) || DEFAULTS.maxForks)))
+      : 1
     if (starting() >= maxForks) return { forkId, ok: false, error: 'max-forks', limit: maxForks }
 
     const collector = createTextTail(maxLogLines)
+    const startupLogFile = path.join(homeDir, 'run', 'fork-startup.log')
+    const dumpStartupLog = (reason) => {
+      try {
+        const safe = collector.text.replace(/([?&])token=[^&#\s]*/gi, '$1token=<redacted>')
+        ensureDir(path.dirname(startupLogFile))
+        fs.writeFileSync(startupLogFile, `# ${reason}\n${safe}`, 'utf8')
+      } catch {
+        /* best effort: diagnostics must never mask the original failure */
+      }
+    }
     const rec = previous ?? { forkId, createdAt: nowMs(), taskTitle: '' }
     Object.assign(rec, {
       forkId,
@@ -1224,6 +1693,11 @@ function applyForkExperimentalSurface(profileDir) {
       log: collector,
       catalogCompat: spawnCatalogCompat,
     })
+    if (opts.resetCrashLoop === true) {
+      rec.crashTimes = []
+      rec.crashCount = 0
+      rec.quarantined = null
+    }
     records.set(forkId, rec)
     // v3.0.9 生产盘：每次打开/重启都从来源模板重放配置（原身 merged 或 clean template），
     // 分身自己的改动不保存；sessions/storages/buffer 与 node_modules junction 保持不动。
@@ -1298,10 +1772,43 @@ function applyForkExperimentalSurface(profileDir) {
     }
     // 2026-11-22：provision / repair / restore 可能把 profile 重置成干净模板；启动前
     // 无条件补齐官方 15 个实验性 bundle，避免实验性页面全关（不依赖 orchestrator 后置步骤）。
+    // v3.10.2: scope 由 profile/安装态决定，accelerated 不再使用 stock @deepseek-ai 名单。
+    const compatRoots = packageRoots(rec.profileDir, cliPath)
+    const compatDshVersion = resolveDshVersion({ roots: compatRoots })
+    const detectedCoreScope = resolveCoreScope({ profileDir: rec.profileDir, roots: compatRoots, fallback: DEFAULT_CORE_SCOPE })
+    // Core mode decides which installation actually launches. A profile previously
+    // written with the other scope is remapped below instead of trusted.
+    const compatCoreScope = rec.coreMode === 'accelerated'
+      ? TWINSEARTH_SCOPE
+      : (detectedCoreScope === TWINSEARTH_SCOPE ? DEEPSEEK_SCOPE : detectedCoreScope)
     if (rec.coreMode !== 'accelerated') {
-      rec.experimentalSurface = applyForkExperimentalSurface(rec.profileDir)
+      rec.experimentalSurface = applyForkExperimentalSurface(rec.profileDir, { roots: compatRoots, coreScope: compatCoreScope, dshVersion: compatDshVersion })
       if (rec.experimentalSurface.ok !== true) audit(AUDIT.FORK_CREATED, { forkId, experimentalSurfaceError: rec.experimentalSurface.error })
     }
+    // v3.10.2: drop absent bundles and engines-incompatible third-party bundles for
+    // every core mode before DSH reads the profile. This is the final safety net for
+    // newly provisioned, restored and template-replayed forks.
+    rec.profileCompat = applyForkProfileCompatibility(rec.profileDir, {
+      roots: compatRoots,
+      dshVersion: compatDshVersion,
+      coreScope: compatCoreScope,
+      bundleName: cfg.bundleName,
+    })
+    if (rec.profileCompat.ok !== true) audit(AUDIT.FORK_CREATED, { forkId, profileCompatError: rec.profileCompat.error })
+    else if (rec.profileCompat.dropped?.length || rec.profileCompat.patchDropped?.length) {
+      audit(AUDIT.FORK_CREATED, {
+        forkId,
+        profileCompatDropped: rec.profileCompat.dropped,
+        profileCompatPatchDropped: rec.profileCompat.patchDropped,
+        profileCompatCoreScope: compatCoreScope,
+        profileCompatDshVersion: compatDshVersion,
+      })
+    }
+    // 2026-11-28：分阶段加载对 stock 与 accelerated 都生效；放在实验性 surface 之后，
+    // 避免实验性 patch 重写时丢掉 modules 配置。
+    rec.stagedLoadingSurface = applyForkStagedLoadingSurface(rec.profileDir, cliPath, compatCoreScope)
+    if (rec.stagedLoadingSurface.ok !== true) audit(AUDIT.FORK_CREATED, { forkId, stagedLoadingSurfaceError: rec.stagedLoadingSurface.error })
+    else audit(AUDIT.FORK_CREATED, { forkId, stagedLoadingStages: rec.stagedLoadingSurface.stagedLoading?.counts ?? [] })
     writeForkMetaOf(rec)
     // 广播新 token：首次派生 = 生成，重启 = 刷新；订阅者拿到的是「当前 token」，
     // 不是「进程就绪」信号（进程就绪以 fang/fork-started 为准）。
@@ -1402,7 +1909,7 @@ function applyForkExperimentalSurface(profileDir) {
       const patchPaths = []
       // The stock headless-picker overlay mounts @deepseek-ai/* rows; the accelerated
       // core has no such packages, so it is never applied there.
-      const headlessOverlay = coreMode === 'accelerated' ? null : writeHeadlessPickerOverlay(rec.profileDir, { cliPath })
+      const headlessOverlay = coreMode === 'accelerated' ? null : writeHeadlessPickerOverlay(rec.profileDir, { cliPath, coreScope: compatCoreScope })
       if (headlessOverlay) patchPaths.push(headlessOverlay)
       const spec = buildLaunchSpec({ cliPath, profile, port: expectedPort, patchPaths })
       // P0: Windows Job Object. Never fall back to a bare spawn on win32 when
@@ -1437,6 +1944,7 @@ function applyForkExperimentalSurface(profileDir) {
           launchArgs = buildJobHostArgs({
             spec, forkId, homeDir, heartbeatFile, hostPid: process.pid,
             timeoutMs: cfg.jobHeartbeatTimeoutMs, graceMs: cfg.jobHeartbeatGraceMs,
+            memoryMb: cfg.jobProcessMemoryMB, totalMemoryMb: cfg.jobTotalMemoryMB,
           })
           launchShell = false
         } else {
@@ -1481,6 +1989,9 @@ function applyForkExperimentalSurface(profileDir) {
       rec.child = child
       rec.wrapperPid = child.pid ?? null
       rec.pid = child.pid ?? null
+      // Write PID synchronously at spawn, not on the URL-ready/tick path: a
+      // host freeze between spawn and URL would otherwise orphan the child.
+      writeForkMetaOf(rec)
       if (jobObject?.enabled) {
         jobObject.helperPid = child.pid ?? null
         const refreshJobReady = () => {
@@ -1496,6 +2007,7 @@ function applyForkExperimentalSurface(profileDir) {
             // PID shown in the UI / watchdog is the real fork host, not the wrapper.
             rec.pid = ready.childPid
             if (expectedPort > 0) bindPortToPid(expectedPort, forkId, ready.childPid)
+            writeForkMetaOf(rec)
           }
           if (jobReadyTimer) { clearInterval(jobReadyTimer); jobReadyTimer = null }
           persist()
@@ -1599,6 +2111,7 @@ function applyForkExperimentalSurface(profileDir) {
         }
         rec.exit = exitInfo
         rec.exitedAt = nowMs()
+        dumpStartupLog(`exit code=${exitInfo.code} signal=${signal} kind=${exitInfo.kind}`)
         rec.running = false
         rec.child = null
         rec.starting = false
@@ -1610,14 +2123,43 @@ function applyForkExperimentalSurface(profileDir) {
         }
         // A dead child never keeps a deterministic port: release it on every exit path.
         releaseReserved()
-        if (!rec.intentionalStop) rec.crashCount = (rec.crashCount ?? 0) + 1
+        let crashGate = null
+        if (!rec.intentionalStop) {
+          const at = nowMs()
+          const nextTimes = [...(Array.isArray(rec.crashTimes) ? rec.crashTimes : []), at]
+          crashGate = evaluateCrashLoop(nextTimes, at, {
+            windowMs: cfg.crashWindowMs,
+            threshold: cfg.crashThreshold,
+          })
+          rec.crashTimes = crashGate.times
+          rec.crashCount = (rec.crashCount ?? 0) + 1
+          if (crashGate.tripped) {
+            rec.quarantined = {
+              reason: 'crash-loop',
+              at,
+              count: crashGate.count,
+              threshold: crashGate.threshold,
+              windowMs: crashGate.windowMs,
+              firstAt: crashGate.firstAt,
+              lastAt: crashGate.lastAt,
+            }
+            rec.status = FORK_STATUS.CRASHED
+            rec.lastError = 'crash-loop-quarantined'
+            audit(AUDIT.FORK_CRASHED, {
+              forkId, crashLoop: true, count: crashGate.count,
+              threshold: crashGate.threshold, windowMs: crashGate.windowMs,
+            })
+            emit(EVENTS.crashed, { forkId, code: exitInfo.code, kind: exitInfo.kind, crashLoop: true, quarantined: rec.quarantined })
+            emit(EVENTS.restartFailed, { forkId, error: 'crash-loop-quarantined', terminal: true, quarantined: rec.quarantined })
+          }
+        }
         // A reap may already have deleted the record + home; never resurrect it from the exit handler.
         if (records.get(forkId) === rec) {
           // Dead child: never leave a stale running pid/port/url in fang-meta.
           writeForkMetaOf(rec, { status: rec.status, pid: null, port: null, url: null })
           persist()
         }
-        if (!rec.intentionalStop && runtimeSupervise && !disposed) {
+        if (!rec.intentionalStop && crashGate?.tripped !== true && runtimeSupervise && !disposed) {
           const plan = planRestart(exitInfo, rec, {
             maxRestarts: cfg.maxRestarts, baseMs: cfg.backoffBaseMs,
             maxMs: cfg.backoffMaxMs, jitter: cfg.backoffJitter,
@@ -1645,6 +2187,7 @@ function applyForkExperimentalSurface(profileDir) {
 
       timer = setTimeout(() => {
         rec.lastError = 'timeout'
+        dumpStartupLog(`startup timeout after ${timeoutMs}ms`)
         const stopped = stopRecord(rec)
         persist()
         finish({
@@ -1669,9 +2212,14 @@ function applyForkExperimentalSurface(profileDir) {
     // token 随进程死亡作废：绝不留给下一次 spawn 复用（restartFork 会重新生成）。
     rec.adapterToken = null
     const wasRunning = !!rec.running || !!rec.child || !!rec.starting
+    // A registry row restored after a host restart has no child handle and
+    // `running:false`, but its PID can still be alive. Kill it only when the
+    // command line still proves this fork (profile + port/forkId); otherwise
+    // a recycled PID belongs to an unrelated process and must survive.
+    const staleAlive = !rec.child && rec.pid ? stalePidMatchesRecord(rec) : false
     const pid = rec.pid ?? rec.child?.pid ?? null
-    if (wasRunning) {
-      killTree(rec)
+    if (wasRunning || staleAlive) {
+      killTree(rec, { identityVerified: staleAlive })
       rec.running = false
       rec.child = null
       rec.starting = false
@@ -1681,7 +2229,7 @@ function applyForkExperimentalSurface(profileDir) {
       rec.status = FORK_STATUS.STOPPED
     }
     if (rec.port) releaseOwnedPort(rec.port, rec.forkId)
-    return { ok: true, forkId: rec.forkId, pid, killed: wasRunning }
+    return { ok: true, forkId: rec.forkId, pid, killed: wasRunning || staleAlive }
   }
 
   /** Kill the process tree. Idempotent: an already-dead fork returns ok with killed:false. */
@@ -1708,12 +2256,33 @@ function applyForkExperimentalSurface(profileDir) {
     const id = String(forkId ?? '').trim()
     const rec = records.get(id)
     if (!rec) return { ok: false, error: 'not-found', forkId: id }
-    stop(id)
+    const stopResult = stop(id)
+    // Do not delete a home while its process still answers the PID fingerprint.
+    // stopRecord always reports ok; taskkill can fail on access-denied / a wedged
+    // Job helper. Reaping then would destroy the profile under a live process.
+    if (rec.pid && stalePidMatchesRecord(rec)) {
+      rec.lastError = 'stop-failed'
+      writeForkMetaOf(rec, { status: rec.status, pid: rec.pid, port: rec.port, url: rec.url, lastError: rec.lastError })
+      persist()
+      audit(AUDIT.FORK_REAPED, { forkId: id, homeDir: rec.homeDir ?? '', removed: false, error: 'stop-failed', stop: stopResult })
+      return { ok: false, forkId: id, homeDir: rec.homeDir ?? '', removed: false, error: 'stop-failed' }
+    }
     rec.status = FORK_STATUS.REAPED
     writeForkMetaOf(rec, { status: rec.status, pid: null, port: null, url: null })
     const homeDir = rec.homeDir ? path.resolve(rec.homeDir) : ''
-    let removed = false
-    if (homeDir && isSafeToRemove(homeDir)) removed = exists(homeDir) ? removeTree(homeDir) : false
+    const hadHome = Boolean(homeDir && isSafeToRemove(homeDir) && exists(homeDir))
+    const removed = hadHome ? removeHomeTree(homeDir) : false
+    if (hadHome && exists(homeDir)) {
+      // A locked file (usually the Job helper's run/job-object.log) survived the retry
+      // budget. Keep the registry record and report failure: deleting it would orphan
+      // the home forever and claim a reaping that did not happen.
+      const detail = { forkId: id, homeDir, removed: false, error: 'remove-failed' }
+      rec.lastError = 'remove-failed'
+      writeForkMetaOf(rec, { status: rec.status, pid: null, port: null, url: null, lastError: rec.lastError })
+      persist()
+      audit(AUDIT.FORK_REAPED, { ...detail, ok: false })
+      return { ok: false, ...detail }
+    }
     records.delete(id)
     persist()
     emit(EVENTS.reaped, { forkId: id })
@@ -1869,7 +2438,7 @@ function applyForkExperimentalSurface(profileDir) {
     portFree: async (port) => {
       const n = Math.floor(Number(port))
       if (!Number.isInteger(n) || n < 1 || n > 65535) return false
-      return probePortFree(n)
+      return probePort(n)
     },
     ensureTemplate,
     portPool: () => ({ ...portPool }),
@@ -1896,6 +2465,23 @@ function applyForkExperimentalSurface(profileDir) {
       runtimeSupervise = enabled === true
       try { audit(AUDIT.FORK_SUPERVISION, { enabled: runtimeSupervise }) } catch { /* audit optional */ }
       return { ok: true, enabled: runtimeSupervise }
+    },
+    /**
+     * Install or repair the accelerated CLI under the same FANG_HOME that
+     * coreStatus() reads. The panel uses this after an explicit user confirm;
+     * this method never flips the fork-core setting itself.
+     */
+    async installAccelerated(options = {}) {
+      const acceleratedHome = acceleratedHomeDir()
+        || (layout?.dataDir ? path.resolve(layout.dataDir, '..') : '')
+      if (!String(acceleratedHome).trim()) return { ok: false, error: 'fang-home-missing' }
+      return installAcceleratedCore({
+        fangHome: acceleratedHome,
+        version: options.version,
+        force: options.force === true,
+        confirmOversize: options.confirmOversize === true,
+        npmBin: options.npmBin,
+      })
     },
     /**
      * Read-only accelerated-core view for the mother panel route (P0).
@@ -1975,4 +2561,6 @@ export const _internals = {
   EVENTS,
   DEFAULT_PORT_POOL,
   CLEAN_TEMPLATE_BUNDLES,
+  normalizeProfilePatchScope,
+  applyForkProfileCompatibility,
 }
