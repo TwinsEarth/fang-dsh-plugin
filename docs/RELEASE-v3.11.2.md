@@ -69,9 +69,14 @@
 
 ## 资产
 
-- npm：`@twinsearth/fang-dsh-plugin@3.11.2`（发布后确认）
-- GitHub Release：`v3.11.2`（发布后确认）
-- 本地交付：`E:\DBH\Fang-v3.11.2`
+- npm：`@twinsearth/fang-dsh-plugin@3.11.2`，latest=`3.11.2`；页面 https://www.npmjs.com/package/@twinsearth/fang-dsh-plugin/v/3.11.2
+  - registry shasum（SHA-1）：`5d47f35fa65414bf085764d7c8387311bc143bac`
+  - registry integrity：`sha512-Z8j9Z20UFj+8aPnlNA/kkltUO2ooKtQB1oj8twwXbQ8PxybfzpWOls/btuDlUarywwo+8WGEGEkYe3gYFl3BTQ==`
+  - unpackedSize=3,286,580 / fileCount=212
+- GitHub Release：`v3.11.2`，ID `464600987`，非 draft / 非 prerelease；https://github.com/TwinsEarth/fang-dsh-plugin/releases/tag/v3.11.2
+  - tag object：`f088baab441d8ac82574f00a3745604ff6991121`；commit：`17d66dbd1a1371b8b7181b648fcdda0bfc5f52e2`
+  - assets：`dsh-fang-3.11.2.tgz`（972,809 B，GitHub digest `sha256:5ea76585...3580`）、`dsh-fang-3.11.2.tgz.sha256`（86 B）
+- 本地交付：`E:\DBH\Fang-v3.11.2`（tarball、校验、manifest、preflight、发布文档与补丁）
 
 ## 使用
 
