@@ -15,6 +15,16 @@
 | 5 | 涉及部署/安装前，先确认宿主是否在跑 | `Get-Process 'DeepSeek Harness'`；宿主在跑 → **禁止**替换 profile |
 | 6 | 报「已修好」前，必须给出一条**真机/真实数据**的验证证据，不接受「代码看起来对」 | — |
 
+## 0.1 红线清单（2026-12-01 增补，违反即停手）
+
+| # | 红线 | 判定 |
+|---|---|---|
+| R1 | 禁止热加载/热替换 DSH 客户端 profile；宿主在跑时只读 | 见 EB-03 / EB-15 |
+| R2 | 任何 profile 写入（含清理替身包、改 `cordis.patch.yml`、升依赖）必须先拿到用户明确授权 | 见 EB-34 / EB-36 |
+| R3 | 禁止把跨平台写入路径 bug 未取证就判定为「某 OS 独有」 | 见 EB-34 / EB-35 |
+| R4 | 改代码前必须核对源码树身份（`package.json` 版本 + git 分支/HEAD），旧树只读 | 见 EB-36 |
+| R5 | 每定位/修复一个错误，必须当场登记本文件；不得等用户提醒、不得事后补 | 见 EB-37 |
+
 ---
 
 ## EB-01 · 2026-11-22 · 重开分身时把会话静默搬进隔离区（用户会话「丢失」）
@@ -600,3 +610,83 @@ client half 不加载，侧栏与主面板整体不出现（见 `docs/CHANGELOG.
 **状态**：v3.10.9 候选构建完成，未发布。
 
 **教训**：可选子插件的“默认关闭”不等于“已安装 profile 会关闭”；要彻底下线，必须同时处理依赖、bundle 行、profile 显式覆盖和发布产物。
+
+## EB-34 · 2026-12-01 · 把「替身包穿透 profile」误判为 macOS 独有（红色）
+
+**现象**：处理“带替身包必崩”时，结论一度写成“Mac 独有”。实际 Windows TOFUTURE 已发生同类事故：`C:\Users\<user>\.dsh\profiles\.alias-quarantine-desktop-20261201-001055` 下有 **71 个** `0.0.0-fang-alias` 替身包，写入时间是 **2026-11-30 23:49**，**12-01 00:10** 被整体隔离。71 个里含 5 个核心插件行：`dsh-llm`、`dsh-session`、`dsh-agent`、`dsh-tools`、`dsh-system-prompt`（只缺 `dsh-user-approval`）。只要再以 stock 模式启动一次，就会以完全相同的方式 `invalid plugin` → `startup abort`。
+
+**根因**：这不是 OS 特性，是**目录链接透明穿透**。macOS 上分身的 `node_modules/@deepseek-ai` 是指向母 profile 的目录软链；Windows 上是 Junction（实测 `task_mwqmo94y7lca`、`task_mwucxhevih6j` 的 `@deepseek-ai` 都是 Junction → `C:\Users\<user>\.dsh\profiles\desktop\node_modules\@deepseek-ai`）。`writeAliasStubs()` 只做 `path.join(profileNodeModules, '@deepseek-ai', name)` 再 `mkdirSync(recursive)` + 写文件，两种链接都会被跟着走，写入直接落进母 profile。
+
+**证据**：
+- Mac：`forks/task_mwuqse2tqt0j/profiles/fang-mwuqse2tqt0j/node_modules/@deepseek-ai -> /Users/fang/.dsh/profiles/desktop/node_modules/@deepseek-ai`。
+- Windows：上述两个分身的 `@deepseek-ai` 均为 Junction；隔离目录 71 个包，`package.json` 全部 `0.0.0-fang-alias`。
+- 隔离后 TOFUTURE 的 `profiles\desktop\node_modules\@deepseek-ai\` 只剩 `cosmokit`、`schemastery` 两个真包，所以“当前干净”不等于“没发生过”。
+
+**防线**：
+1. 三平台同一套修法，禁止按 OS 分支：写桩前先把 `@deepseek-ai` 这个链接物化成真实目录（Windows junction、POSIX symlink 均先断链再建真实目录），绝不跟着链接写。
+2. `pruneAliasStubs()` 必须在 `syncForkCoreMode(stock)` 的**早退路径之前**对母 profile 执行，不能只在 reprovision 分支里跑。
+3. 替身包改成条件式 `export { default } from …`；目标无 default 时才回退命名空间导出，坏桩最多不可用，不能变成“非法插件”炸启动。
+4. 测试必须同时覆盖 POSIX symlink 与 Windows junction 两种链接形态。
+
+**状态**：代码修复已在发布树 `E:\DBH\fang-3.10.10-release` 落地；定向测试 20/20 通过；第 2 项已补 `orchestrator` 控制流测试，待随 v3.11.3 全量回归。
+
+**教训**：目录链接不是平台特性；链接类型不同，穿透语义完全相同。把平台当根因，就会漏掉另一台机器上的同一颗雷。
+
+## EB-35 · 2026-12-01 · 修复前未做三平台横向取证，漏掉 Windows 已发生的同一事故（红色）
+
+**现象**：只查了 Mac 的 14 个替身包就下结论，未同时核对 Windows TOFUTURE / HSD 与 Linux 云主机，导致“macOS 独有”的错误范围判断和修复优先级偏差。
+
+**根因**：取证以“当前出问题的机器”为中心，没有按“**写入路径 + 所有安装实例**”建矩阵；把“这台机器复现了”当成“其他平台不受影响”。
+
+**证据（2026-12-01 横向表）**：
+
+| 机器 | fork/profile 状态 | `@deepseek-ai` 替身包 | 结论 |
+|---|---|---|---|
+| Mac MacMini | 有 forks，母 profile 被写 | 14 个（6 核心 + 8 库），已移入 `~/.dsh/_trash/alias-stubs-20261201/` | 已中招，已清理 |
+| Windows TOFUTURE | 有 forks，`@deepseek-ai` 为 Junction | 71 个，已隔离到 `.alias-quarantine-desktop-20261201-001055` | 已中招，已隔离 |
+| Windows HSD | 装了 fang，无 forks 目录 | 连 `@deepseek-ai` 目录都没有 | 未受影响 |
+| Linux 云主机 | 无 DSH desktop profile | 无实例 | 暂无实例，机制同样会中 |
+
+**防线**：任何 `profile/node_modules` 写入类 bug，开工前必须填完这张三平台表（profile 路径、`@deepseek-ai` 是否存在、alias stub 数量、forks 数量、最近 mtime、隔离目录）；缺一列不得下“某平台独有”的结论。
+
+**状态**：已按此表复核；代码修复进行中。
+
+**教训**：“当前机器复现”不等于“其他平台不受影响”；平台差异只能由证据得出，不能由直觉得出。
+
+## EB-36 · 2026-12-01 · 改代码前未核对源码树身份，误把旧树当发布树（红色）
+
+**现象**：本轮修复被指向 `E:\DB\Fang`，但该树是 **v3.8.3**、分支 `docs/v3.8.2-release-record`、有大量未提交改动；真正的发布树是 `E:\DBH\fang-3.10.10-release`（**v3.11.2**，分支 `release/v3.11.2`，HEAD `50e79ea`）。两棵树的 `accelerated-fork.mjs` / `orchestrator.mjs` 行号、体积、内容都不同，按旧树行号改会改错文件或覆盖已发布修复。
+
+**根因**：把“用户给的路径”当成“当前发布树”，没有先核对 `package.json` 版本、git 分支/HEAD、目标文件体积与行号是否与发布版本一致。
+
+**证据**：
+- `E:\DB\Fang\package.json` = `3.8.3`；`E:\DBH\fang-3.10.10-release\package.json` = `3.11.2`。
+- `accelerated-fork.mjs`：旧树 37,889 bytes / 2026-11-24；发布树 41,877 bytes / 2026-12-01。
+- `orchestrator.mjs`：旧树 386,205 bytes；发布树 496,186 bytes。
+
+**防线**：开工前必须执行并记录：
+1. `git -C <tree> status --short --branch`
+2. `git -C <tree> log -1 --oneline`
+3. `package.json` 的 `version`
+4. 目标文件 `Length` + `LastWriteTime`
+
+只有 `version` 等于目标版本、分支为 `release/vX.Y.Z` 的树才允许改；旧树/存档树只读。`E:\DB\Fang` 自本日起视为旧树，不再作为 v3.11.x 发布源。
+
+**状态**：已确认；后续只在 `E:\DBH\fang-3.10.10-release` 修改。
+
+**教训**：行号不是文件身份；版本 + 分支 + HEAD + 文件体积才是。
+
+## EB-37 · 2026-12-01 · 修复完成后未当场登记错误本，靠用户提醒才补（红色）
+
+**现象**：本轮已完成代码定位与修改，但没有在修复动作发生时登记错误本，直到用户明确说“写入错误本，不要再犯了”才补记。
+
+**根因**：把错误本当成“发布文档的一部分/事后总结”，而不是“每次修复的强制前置产物”；执行时优先继续代码和测试，跳过了登记。
+
+**防线**：
+1. 每定位一个错误，**先加 ERROR-BOOK 条目，再改代码**；至少必须在提交前完成。
+2. 提交信息带 `EB-XX` 编号；本版含 fix 时，发布 preflight 检查本版新增 EB 条目数 > 0。
+3. 用户提醒登记 = 流程失败，按红色记录；不得以“忙/先跑测试”为由跳过。
+
+**状态**：本条即登记；EB-34/35/36 同步补记。
+
+**教训**：错误本不是事后总结，是修复的前置产物；等用户提醒才写，等于同一个流程错误又犯了一次。

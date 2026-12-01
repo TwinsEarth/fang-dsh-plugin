@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const FANG_ROOT = path.resolve(HERE, '..')
@@ -44,18 +44,20 @@ function writeFile(file, text) {
 function makeAccelTree() {
   const root = path.join(temp('fang-accel-'), 'node_modules')
   const packages = {
-    'dsh-base': { exports: { '.': './lib/index.js' } },
-    'dsh-web-app': { exports: { '.': './lib/index.js' } },
-    'dsh-session': { exports: { '.': './lib/index.js', './surface': './lib/types/surface.js' } },
-    'dsh-mcp-client': { exports: { '.': './lib/index.js' } },
-    'dsh-tool-bash': { exports: { '.': './lib/index.js' } },
+    'dsh-base': { exports: { '.': './lib/index.js' }, defaultExport: true },
+    'dsh-web-app': { exports: { '.': './lib/index.js' }, defaultExport: true },
+    'dsh-session': { exports: { '.': './lib/index.js', './surface': './lib/types/surface.js' }, defaultExport: true },
+    'dsh-mcp-client': { exports: { '.': './lib/index.js' }, defaultExport: false },
+    'dsh-tool-bash': { exports: { '.': './lib/index.js' }, defaultExport: true },
     'dsh-client-locale': { exports: { '.': './lib/index.js', './client': './lib/client.js' } },
     'dsh-api-remotes': { exports: { '.': './lib/index.js', './client': './lib/client.js' } },
   }
   for (const [name, meta] of Object.entries(packages)) {
     const dir = path.join(root, '@twinsearth', name)
     writeJson(path.join(dir, 'package.json'), { name: `@twinsearth/${name}`, version: '3.5.0', type: 'module', exports: meta.exports })
-    writeFile(path.join(dir, 'lib', 'index.js'), `export const impl = '${name}'\n`)
+    writeFile(path.join(dir, 'lib', 'index.js'),
+      `export const impl = '${name}'\n` +
+      (meta.defaultExport ? `export default { name: '${name}', apply() {} }\n` : ''))
     if (meta.exports['./client']) writeFile(path.join(dir, 'lib', 'client.js'), `export const client = '${name}'\n`)
     if (meta.exports['./surface']) writeFile(path.join(dir, 'lib', 'types', 'surface.js'), 'export const surface = true\n')
   }
@@ -132,11 +134,47 @@ test('writeAliasStubs: creates re-export stubs with export maps; unsupported lea
   const pkg = JSON.parse(fs.readFileSync(path.join(stubDir, 'package.json'), 'utf8'))
   assert.equal(pkg.name, '@deepseek-ai/dsh-session')
   assert.deepEqual(pkg.exports, { '.': './index.js', './surface': './surface.js' })
+  assert.match(fs.readFileSync(path.join(stubDir, 'index.js'), 'utf8'), /export \{ default \} from "file:\/\//)
   assert.match(fs.readFileSync(path.join(stubDir, 'index.js'), 'utf8'), /export \* from "file:\/\//)
   assert.equal(fs.existsSync(path.join(profileNm, '@deepseek-ai', 'dsh-mcp-client', 'index.js')), true)
   assert.equal(fs.existsSync(path.join(profileNm, '@deepseek-ai', 'dsh-desktop')), false)
+  assert.match(fs.readFileSync(path.join(profileNm, '@deepseek-ai', 'dsh-mcp-client', 'index.js'), 'utf8'), /export default NS/, 'no-default library falls back to a namespace default')
   assert.deepEqual(out.resolved.map((r) => r.spec).sort(), ['@deepseek-ai/dsh-mcp-client', '@deepseek-ai/dsh-session', '@deepseek-ai/dsh-session/surface'])
   assert.deepEqual(out.unsupported.map((u) => u.spec), ['@deepseek-ai/dsh-desktop'])
+})
+
+test('writeAliasStubs: detaches a linked @deepseek-ai scope and never writes into the mother', () => {
+  const accel = makeAccelTree()
+  const root = temp('fang-alias-link-')
+  const motherScope = path.join(root, 'mother', 'node_modules', '@deepseek-ai')
+  writeJson(path.join(motherScope, 'dsh-keep', 'package.json'), { name: '@deepseek-ai/dsh-keep', version: '0.2.2-rc.5' })
+  const profileNm = path.join(root, 'fork', 'node_modules')
+  fs.mkdirSync(profileNm, { recursive: true })
+  const scopeLink = path.join(profileNm, '@deepseek-ai')
+  fs.symlinkSync(motherScope, scopeLink, process.platform === 'win32' ? 'junction' : 'dir')
+  const out = writeAliasStubs({
+    profileNodeModules: profileNm,
+    accelNodeModules: accel,
+    specs: ['@deepseek-ai/dsh-session', '@deepseek-ai/dsh-mcp-client'],
+  })
+  assert.equal(out.error, undefined, JSON.stringify(out))
+  assert.equal(fs.lstatSync(scopeLink).isSymbolicLink(), false, 'scope must be a real directory owned by the fork')
+  assert.equal(fs.existsSync(path.join(motherScope, 'dsh-session')), false, 'mother must not receive a stub')
+  assert.equal(fs.existsSync(path.join(motherScope, 'dsh-mcp-client')), false, 'mother must not receive a stub')
+  assert.equal(fs.existsSync(path.join(motherScope, 'dsh-keep', 'package.json')), true, 'mother packages are untouched')
+  assert.equal(fs.existsSync(path.join(scopeLink, 'dsh-keep', 'package.json')), true, 'fork must still resolve the mother sentinel package through a real scope')
+  assert.equal(fs.existsSync(path.join(scopeLink, 'dsh-session', 'index.js')), true, 'fork owns the stub')
+})
+
+test('writeAliasStubs: root default is the plugin object, not a namespace', async () => {
+  const accel = makeAccelTree()
+  const profileNm = path.join(temp('fang-alias-default-'), 'node_modules')
+  writeAliasStubs({ profileNodeModules: profileNm, accelNodeModules: accel, specs: ['@deepseek-ai/dsh-session'] })
+  const stub = path.join(profileNm, '@deepseek-ai', 'dsh-session', 'index.js')
+  const mod = await import(`${pathToFileURL(stub).href}?t=${Date.now()}`)
+  assert.equal(typeof mod.default?.apply, 'function', 'Cordis needs the real plugin object on default')
+  assert.equal(mod.default.name, 'dsh-session')
+  assert.equal(mod.default.default, undefined, 'default must not be the namespace object')
 })
 
 test('buildSyncedAcceleratedProfile: translated bundles + wrapped patch + plugin list', () => {

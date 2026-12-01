@@ -58,6 +58,21 @@ macOS GUI 宿主的 PATH 里没有 npm 时，旧实现直接 `spawn('npm')`，�
 
 这些只作用于本次安装，不修改用户全局/项目 npm 配置；用户级 `@twinsearth:registry=https://npm.pkg.github.com` 与默认 npmmirror 不会再把 tarball 改写或 404。解析失败返回结构化 `npm-not-found` 与 `searched` 轨迹，面板给出可操作提示，不再显示裸 `spawn npm ENOENT`。
 
+### 3.2 替身包写入边界（v3.11.3）
+
+旧实现把 `@deepseek-ai/*` 替身包写到 `profile/node_modules/@deepseek-ai/<name>`，但该目录在分身 profile 里常是指向母 profile 的目录链接（macOS symlink / Windows Junction）。`mkdir + writeFile` 会透明穿透，把 `0.0.0-fang-alias` 写进母 profile；母体以 stock 启动时命中这些桩，Cordis 报 `invalid plugin, expect function or object with an "apply" method, received object`，6 个核心服务全挂，Host exit 1。
+
+v3.11.3 的硬边界：
+
+1. 写任何桩之前，`ensureRealDirectory()` 先 `lstat` `@deepseek-ai`；是链接就断链并建 fork 自己的真实目录，**绝不跟着链接写**。
+2. 断链时保留非桩条目（逐项 junction/复制），避免 fork 丢失 `cosmokit`、`schemastery` 等真包。
+3. 每个 stub 根目录再检查一次；若命中同名链接，先断链再写。
+4. `writeAcceleratedForkProfile()` 对整棵 `node_modules` 链接同样先断链，防止后续 fang junction、插件复制、桩写入穿透。
+5. `syncForkCoreMode(stock)` 即使在 `desired === current && !force` 的早退路径，也先对母 profile 与分身 profile 各跑一次 `pruneAliasStubs()`，清掉历史遗留桩。
+6. 有 default 的模块生成 `export { default } from …`；无 default 的库才回退命名空间导出，坏桩不会变成非法插件。
+
+`fangctl doctor` 新增 `alias-stubs` 与 `subagent-compat` 两项只读检查；后者对 `@deepseek-ai/dsh-tool-subagent@0.2.1-rc.5` 与 dsh `0.2.2-rc.5` 的代际差给出 `pnpm add` 命令，但**不会自动修改 profile**。
+
 ## 4. 验证
 
 ```powershell

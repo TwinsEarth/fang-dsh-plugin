@@ -1,3 +1,33 @@
+## v3.11.3（2026-12-01）
+**主题：修复加速内核替身包穿透母 profile：断链物化、stock 清理、default 导出**
+
+### 修复
+- **替身包不再写穿母 profile**：`src/lib/accelerated-fork.mjs` 新增 `ensureRealDirectory()`。写 `@deepseek-ai/*` 替身包前，先 `lstat` 检查 `profile/node_modules/@deepseek-ai`；若它是指向母 profile 的 symlink（POSIX）或 Junction（Windows），先断链再建 fork 自己的真实目录。`preserveEntries:true` 会把原有非替身包（如 `cosmokit`、`schemastery`）以逐项链接/复制方式保留，fork 仍能解析真包；`writeAliasStubs()` 对每个 stub 根目录再执行一次，绝不跟着链接写。`writeAcceleratedForkProfile()` 对旧 profile 的整棵 `node_modules` Junction 同样先断链，避免后续 fang junction、插件复制、替身包写入穿透。
+- **stock 无 reprovision 也清理母 profile**：`src/plugins/orchestrator.mjs` 新增 `pruneStockCoreAliasStubs()`；`syncForkCoreMode()` 在计算 `desired/current` 后、早退判断之前，只要 `desired === 'stock'`，就对母 profile（`templateDir()`）和分身 profile 各执行一次 `pruneAliasStubs()`。即使 `desired === current === stock && !force` 直接返回，也会先清掉遗留的 `0.0.0-fang-alias`；有删除时写审计 `fang/fork-core-alias-pruned`。
+- **替身包改为条件式 default 导出**：目标模块有 `export default` 时生成 `export { default } from …` + `export * from …`，Cordis 拿到真实插件对象；无 default 的库（`dsh-scope`、`dsh-brand`、`dsh-mcp-client`、`dsh-skill-filesystem`、`dsh-timeout`、`dsh-typert-protocol`）才回退 `import * as NS` + `export default NS`，避免硬写 `export { default }` 造成 ESM link 错误。坏桩最多不可用，不再变成 `invalid plugin … received object` 炸启动。
+- **subagent 兼容项只读检测**：新增 `tools/release/profile-diagnostics.mjs`，`fangctl doctor` 增加 `alias-stubs` 与 `subagent-compat` 两项。能识别 `@deepseek-ai/dsh-tool-subagent@0.2.1-rc.5` 与核心 `0.2.2-rc.5` 的代际差（含 stock 安装读不到 core 版本时按已知组合推断），并给出 `pnpm add @deepseek-ai/dsh-subagent-claude-code@0.2.2-rc.5 @deepseek-ai/dsh-subagent-codex@0.2.2-rc.5`。本项**不自动修改 profile**，只报告与给命令。
+
+### 测试
+- `test/accelerated-alias.test.mjs`：新增「断链 `@deepseek-ai` scope 后母 profile 不收 stub、fork 仍保留 sentinel 真包」「root default 是插件对象而非命名空间」；覆盖有/无 default 两种 stub。
+- `test/forker-accelerated-sync.test.mjs`：新增「预置整棵 `node_modules` Junction 被断链、绝不写穿」；fake plugin 增加服务端 `@deepseek-ai/dsh-client-locale` import。
+- `test/orchestrator.test.mjs`：新增「stock autostart 在 desired=current=stock、无 reprovision 时仍 prune 母 profile 替身包」控制流测试。
+- `test/profile-diagnostics.test.mjs`：5 例覆盖 alias stub 识别、0.2.1/0.2.2 代际差、已知组合推断、同代通过、未安装静默。
+- `docs/ERROR-BOOK.md`：新增红线清单 R1–R5 与 EB-34–EB-37（跨平台误判、未做三平台取证、旧源码树误用、错误本登记滞后）。
+
+### 门禁（发布前必填，来自 dist/preflight.json）
+- tests: pass=1691 fail=0 skip=3（696.3s）
+- e2e: 126/126（91.6s）
+- routes: 130（allowlist findings=0） / plugins: 16
+- preflight: GREEN
+
+### 边界（本版明确不做的事）
+- 不自动清理用户真实 profile、不自动升级 subagent 依赖；`fangctl doctor` 只报告并给命令，执行需用户明确授权。
+- 不热加载/热替换 DSH profile；本版只发 npm / GitHub Release / 本地交付。
+- 不改变加速核 3.5.0 包内容、1 GiB 体积门禁与 fail-closed 语义。
+
+### 回滚锚点
+- 升级前快照/上一代目录：active-v3.11.3-pre（母体）；merged-v3.11.3-pre（原身）；plugin-snapshot-<ts>（插件层）
+
 ## v3.11.2（2026-12-01）
 **主题：根治 macOS 加速核安装：npm 解析与 registry 隔离**
 

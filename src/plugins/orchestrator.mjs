@@ -818,6 +818,21 @@ export function apply(ctx, config) {
   /** 当前开关期望的分身核心。 */
   const desiredForkCoreMode = () => normalizeCoreMode(forkCoreSettings().mode)
   /**
+   * Drop fang-owned `0.0.0-fang-alias` stubs from a profile.
+   * Stock launches resolve bare `@deepseek-ai/*` from the profile, so a stray stub
+   * (including one written into the mother through a scope junction) aborts startup.
+   * Only exact ALIAS_STUB_VERSION directories are touched; real packages are kept.
+   */
+  const pruneStockCoreAliasStubs = (profileDir, reason = 'stock-sync') => {
+    const target = String(profileDir ?? '').trim()
+    if (!target) return { ok: false, removed: [] }
+    const pruned = pruneAliasStubs(target)
+    if (pruned.removed.length > 0) {
+      try { audit('fang/fork-core-alias-pruned', { profileDir: target, reason, removed: pruned.removed }) } catch { /* audit optional */ }
+    }
+    return pruned
+  }
+  /**
    * 开关不是热更新：重新打开（restore/autostart）分身时才应用。
    * 分身是生产盘——每次打开本来就会从模板重放 profile 配置，因此换核等价于重放一次：
    *   official ←→ accelerated 需要重新 provision（profile 形状不同），会话目录不动。
@@ -831,6 +846,15 @@ export function apply(ctx, config) {
     if (task?.essenceId) {
       captureEssenceRuntimeIfPresent(task.essenceId)
       if (task.essenceId === OFFICIAL_ESSENCE_ID) await repairOfficialEssenceNow()
+    }
+    // v3.11.3: stock is the default and often needs no reprovision, but the mother
+    // profile may still hold stubs written through a pre-fix @deepseek-ai scope link.
+    // Clean both the mother and the fork before deciding whether to reprovision.
+    if (desired === 'stock') {
+      pruneStockCoreAliasStubs(templateDir(), 'mother-stock-sync')
+      if (task?.homeDir && task?.profile) {
+        pruneStockCoreAliasStubs(path.join(task.homeDir, 'profiles', task.profile), 'fork-stock-sync')
+      }
     }
     if (!task || (desired === current && !force)) return { ok: true, switched: false, coreMode: current || desired }
     const f = forker()

@@ -2623,6 +2623,48 @@ test('orchestrator: autostartForks respawns stopped tasks, skips archived/runnin
   }
 })
 
+test('orchestrator: stock autostart prunes mother alias stubs even without reprovision', async () => {
+  const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'fang-stock-prune-'))
+  const mother = path.join(dataRoot, 'mother-profile')
+  fs.mkdirSync(path.join(mother, 'node_modules', '@local', 'dsh-fang'), { recursive: true })
+  fs.writeFileSync(path.join(mother, 'package.json'), JSON.stringify({
+    name: 'dsh-profile-desktop', dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] } },
+  }))
+  fs.writeFileSync(path.join(mother, 'cordis.patch.yml'), '[]\n')
+  const stub = path.join(mother, 'node_modules', '@deepseek-ai', 'dsh-llm')
+  fs.mkdirSync(stub, { recursive: true })
+  fs.writeFileSync(path.join(stub, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-llm', version: '0.0.0-fang-alias' }))
+  const forker = makeFakeForker()
+  const ctx = makeCtx({ services: { [SERVICE.forker]: forker } })
+  try {
+    orchestrator.apply(ctx, {
+      dataRoot,
+      forksRoot: path.join(dataRoot, 'forks'),
+      profileTemplate: mother,
+      coreMode: 'stock',
+      adapterTimeoutMs: 100,
+      adapterPollMs: 40,
+      routes: { enabled: false },
+      authToken: TEST_AUTH_TOKEN,
+      __testOnlyAllowMultiFork: true,
+      allowMultiFork: true,
+      maxForks: 8,
+    })
+    const svc = ctx.get(SERVICE.orchestrator)
+    const created = await svc.createTask({ title: 'stock-prune' })
+    assert.equal(created.ok, true, JSON.stringify(created))
+    await forker.stop(created.taskId)
+    const provisionsBefore = forker.calls.provision.length
+    const out = await svc.autostartForks({ taskIds: [created.taskId] })
+    assert.equal(out.ok, true, JSON.stringify(out))
+    assert.ok(out.started.some((item) => item.taskId === created.taskId), JSON.stringify(out))
+    assert.equal(forker.calls.provision.length, provisionsBefore, 'current=stock + desired=stock must not reprovision')
+    assert.equal(fs.existsSync(stub), false, 'mother alias stub must be pruned on the no-reprovision path')
+  } finally {
+    cleanup(ctx, dataRoot)
+  }
+})
+
 test('orchestrator: fork supervision toggles persist and apply to the forker', async () => {
   const webServer = makeWebServerStub()
   const applied = []

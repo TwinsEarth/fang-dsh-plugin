@@ -89,6 +89,28 @@ node tools/fangctl.mjs appledouble --profile desktop --fix
 
 隔离目录为 `<dataDir>\archive\appledouble\<timestamp>\`；确认无误后可自行清理。`fangctl doctor` 也会显示这一项。
 
+### 6.1 加速核替身包与 subagent 自检（v3.11.3）
+
+v3.11.2 及更早版本在写 `@deepseek-ai/*` 替身包时，可能顺着分身的目录链接（macOS symlink / Windows Junction）写进母 profile。母体以 stock 启动会命中 `0.0.0-fang-alias`，Cordis 报 `invalid plugin … received object`，随后 6 个核心服务失败、Host exit 1。
+
+升级到 v3.11.3 后，先跑只读自检：
+
+```powershell
+# 源码树
+node tools/fangctl.mjs doctor --profile desktop
+# 已安装包
+node node_modules/@twinsearth/fang-dsh-plugin/tools/fangctl.mjs doctor --profile desktop
+```
+
+- `alias-stubs`：必须 PASS。若 FAIL，说明 profile 里仍有 `0.0.0-fang-alias`；**不要直接启动 stock 母体**，先按提示把这些目录移入可回滚的回收目录，再启动。
+- `subagent-compat`：若 FAIL，说明 `dsh-tool-subagent` / provider 仍停在 0.2.1，而核心是 0.2.2；按输出执行（宿主必须停止，且由你明确授权后才可改 profile）：
+
+```powershell
+pnpm add @deepseek-ai/dsh-subagent-claude-code@0.2.2-rc.5 @deepseek-ai/dsh-subagent-codex@0.2.2-rc.5
+```
+
+本版不会自动清理真实 profile，也不会自动升级依赖；`doctor` 只报告并给命令。
+
 ## 7. 回滚
 
 - 迁移只复制，旧源目录仍在；迁移前数据未删除。
