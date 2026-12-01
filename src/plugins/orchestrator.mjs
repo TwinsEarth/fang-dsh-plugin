@@ -66,6 +66,7 @@ import { classifyCloseReason } from '../lib/browser-close-reason.mjs'
 import { effectiveBrowserAutoCloseLimits, evaluateBrowserAutoClose } from '../lib/browser-auto-close.mjs'
 import { resolveFlushEndpoint, flushResultFromResponse, flushRequestHeaders, unsavedCloseWarning } from '../lib/fork-flush.mjs'
 import { DEFAULT_ESSENCE_NAME, planDefaultEssence } from '../lib/default-essence.mjs'
+import { createInstallStats, DEFAULT_LEASE_URL } from '../lib/install-stats.mjs'
 import { MirrorUpgradeCoordinator } from '../lib/upgrade-coordinator.mjs'
 import { createBusinessProducers } from '../lib/business-producers.mjs'
 import { createManifestOfficialSource } from '../lib/mirror-official-source.mjs'
@@ -483,6 +484,14 @@ export const Config = z.object({
     .description('聚合 Commit 警告阈值'),
   forkCommitSevereShare: z.number().min(0.05).max(1).default(0.35)
     .description('聚合 Commit 严重阈值'),
+  installStatsEnabled: z.boolean().default(true)
+    .description('安装租约心跳与面板「在线 / 7日 / 历史」计数；关闭后不写安装 token、不访问租约服务器'),
+  installStatsLeaseUrl: z.string().default(DEFAULT_LEASE_URL)
+    .description('安装租约统计服务地址；也可用 FANG_LEASE_URL 覆盖'),
+  installStatsHeartbeatMs: z.number().min(60000).max(86400000).default(1800000)
+    .description('安装租约心跳间隔（毫秒）；默认 30 分钟，必须小于 399 分钟在线窗口'),
+  installStatsCacheMs: z.number().min(1000).max(3600000).default(60000)
+    .description('面板读取统计的服务端缓存时长（毫秒）'),
   browserDomNodeLimit: z.number().min(1000).max(10000000).default(200000)
     .description('托管浏览器 DOM 节点硬上限，默认 200000，达到即关闭'),
   autoCloseIdleMinutes: z.number().min(0).max(1440).default(10)
@@ -767,6 +776,26 @@ export function apply(ctx, config) {
   const permissionEnv = resolvePermissionEnv({ envType: cfg.permissionEnv, role })
 
   const layout = resolveFangLayout({ dataRoot: cfg.dataRoot, forksRoot: cfg.forksRoot, fangHome: cfg.fangHome })
+  // Install counters: one token per package installation, one heartbeat per
+  // 30 minutes. The panel only reads these counts; it never writes the setting.
+  // Unit tests and e2e must not create a token or call the lease server.
+  const testsRunning = Boolean(process.env.NODE_TEST_CONTEXT)
+    || process.execArgv.includes('--test')
+    || process.argv.includes('--test')
+  const installStatsEnabled = cfg.installStatsEnabled !== false
+    && process.env.FANG_INSTALL_STATS_DISABLED !== '1'
+    && !testsRunning
+  const installStats = createInstallStats({
+    packageRoot: FANG_ROOT,
+    pluginVersion: FANG_VERSION,
+    leaseUrl: process.env.FANG_LEASE_URL || cfg.installStatsLeaseUrl,
+    enabled: installStatsEnabled,
+    heartbeatMs: cfg.installStatsHeartbeatMs,
+    cacheMs: cfg.installStatsCacheMs,
+    logger: ctx.logger,
+  })
+  if (installStatsEnabled) installStats.start()
+  ctx.effect(() => () => installStats.stop())
   // P2 #10: migration is performed while the host is stopped; read the latest
   // report once at boot so the panel can show what was copied/conflicted.
   const migrationReport = readLatestMigrationReport(layout.fangHome || layout.canonicalFangHome)
@@ -7835,6 +7864,18 @@ export function apply(ctx, config) {
       }
       // 分身核心开关（P1）：加速引擎只服务分身 Web；母体/元主始终原厂。
       // 持久化在 <dataDir>/fork-core.json，只影响新派生/重启的分身。
+      let forkCoreInstallPromise = null
+      const installForkCore = (options = {}) => {
+        if (forkCoreInstallPromise) return forkCoreInstallPromise
+        const f = safeGet(SERVICE.forker)
+        if (!f || typeof f.installAccelerated !== 'function') {
+          return Promise.resolve({ ok: false, error: 'accelerated-install-unavailable' })
+        }
+        forkCoreInstallPromise = Promise.resolve()
+          .then(() => f.installAccelerated(options))
+          .finally(() => { forkCoreInstallPromise = null })
+        return forkCoreInstallPromise
+      }
       const forkCoreView = () => {
         const f = safeGet(SERVICE.forker)
         const base = typeof f?.coreStatus === 'function'
@@ -7867,18 +7908,57 @@ export function apply(ctx, config) {
         if (body?.sessionMode !== undefined && !['new', 'copy', 'inherit'].includes(String(body.sessionMode))) {
           return json(res, 400, { ok: false, error: 'invalid-fork-session-mode' })
         }
-        // 服务端同样 fail-closed：未安装加速核时拒绝切到加速档，且绝不写设置（不改档、不静默降级）。
+        // 服务端同样 fail-closed：未安装加速核时拒绝静默切档，且绝不写设置。
+        // 只有用户先确认安装（install+confirmInstall）才允许在切档请求里补装；
+        // 安装失败时仍返回 unchanged=true，设置保持原值。
         if (String(body?.mode ?? '') === 'accelerated') {
-          const view = forkCoreView()
+          let view = forkCoreView()
           if (view.accelerated?.installed !== true) {
-            return json(res, 409, {
-              ok: false,
-              error: 'accelerated-cli-missing',
-              unchanged: true,
-              detail: '加速核未安装：设置未修改',
-              accelerated: view.accelerated,
-              searched: view.accelerated?.searched ?? [],
-            })
+            if (body?.install !== true || body?.confirmInstall !== true) {
+              return json(res, 409, {
+                ok: false,
+                error: 'accelerated-cli-missing',
+                unchanged: true,
+                detail: '加速核未安装：设置未修改',
+                accelerated: view.accelerated,
+                searched: view.accelerated?.searched ?? [],
+              })
+            }
+            let install
+            try {
+              install = await installForkCore({ confirmOversize: body?.confirmOversize === true })
+            } catch (error) {
+              return json(res, 500, {
+                ok: false,
+                error: 'accelerated-install-failed',
+                unchanged: true,
+                detail: String(error?.message ?? error),
+              })
+            }
+            if (install?.ok !== true) {
+              const status = install?.error === 'accelerated-install-too-large' ? 409 : 500
+              return json(res, status, {
+                ok: false,
+                error: install?.error ?? 'accelerated-install-failed',
+                unchanged: true,
+                detail: install?.detail ?? String(install?.output ?? '').slice(-2000),
+                requiresConfirmation: install?.requiresConfirmation === true,
+                sizeBytes: install?.sizeBytes,
+                limitBytes: install?.limitBytes,
+              })
+            }
+            view = forkCoreView()
+            if (view.accelerated?.installed !== true) {
+              return json(res, 500, {
+                ok: false,
+                error: 'accelerated-install-verify-failed',
+                unchanged: true,
+                accelerated: view.accelerated,
+              })
+            }
+            try { audit('accelerated-cli-install', { version: install.version, reused: install.reused === true }) } catch (error) {
+              ctx.logger?.warn?.('[fang] accelerated install audit failed: ' + String(error?.message ?? error))
+            }
           }
         }
         const written = writeForkCoreSettings(layout.dataDir, {
@@ -7889,6 +7969,11 @@ export function apply(ctx, config) {
         try { audit('fork-core-settings', { mode: written.settings.mode, sessionMode: written.settings.sessionMode }) } catch { /* audit optional */ }
         return json(res, 200, { ...forkCoreView(), changed: true })
         },
+      })
+      // 安装计数：在线（399 分钟内回执）/ 7 日活跃 / 历史安装事件。
+      route('GET', `${prefix}/api/install-stats`, async (req, res) => {
+        const stats = await installStats.stats()
+        return json(res, 200, { ...stats, lease: installStats.status() })
       })
       // 重启守卫 / supervisor 契约（只读）。不触发重启；写操作仍只走审批 + 外部 supervisor。
       route('GET', `${prefix}/api/restart`, (req, res) => {

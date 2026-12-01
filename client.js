@@ -1107,15 +1107,24 @@ window.__ModuleLoader__.load({
 .fh-titles{display:flex;flex-direction:column;gap:0;min-width:0}
 .fh-title{font-size:23px;font-weight:700;letter-spacing:-.022em;line-height:28px;margin:0;color:var(--f-text)}
 .fh-sub{font-size:10.5px;letter-spacing:.06em;color:var(--f-text-4);line-height:14px;white-space:nowrap}
+.fh-stats-stack{display:flex;flex-direction:column;gap:3px;min-width:0;flex:0 1 auto}
 .fh-stats{display:inline-flex;align-items:center;gap:1px;margin-left:4px;padding:3px;border:1px solid var(--f-border);
   border-radius:999px;background:var(--f-surface-2);min-width:0;overflow:hidden}
+.fh-install-stats{display:flex;align-items:center;gap:5px;padding:0 12px;min-height:15px;font-size:10.5px;
+  line-height:15px;color:var(--f-text-4);white-space:nowrap;overflow:hidden}
+.fh-install-stats .istat{display:inline-flex;align-items:center;gap:4px}
+.fh-install-stats .istat b{color:var(--f-text-3);font-weight:600;font-variant-numeric:tabular-nums}
+.fh-install-stats .stat-dot{width:4px;height:4px;opacity:.55}
+.fh-install-stats .istat-sep{opacity:.55}
+.fh-install-stats[data-state="unavailable"]{opacity:.65}
+.fh-install-stats[data-state="stale"]{opacity:.8}
 .stat{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:999px;
   font-size:11.5px;color:var(--f-text-3);white-space:nowrap}
 .stat b{color:var(--f-text);font-weight:600;font-variant-numeric:tabular-nums}
 .stat-dot{width:6px;height:6px;border-radius:50%;background:currentColor;flex:0 0 auto}
 .stat-sep{width:1px;height:13px;background:var(--f-border);flex:0 0 auto}
 .fh-actions{display:flex;align-items:center;gap:6px;margin-left:auto;flex-wrap:wrap;justify-content:flex-end}
-@media (max-width:1240px){.fh-stats{order:3;width:100%;margin:0}.fang-head{flex-wrap:wrap}.fh-actions{margin-left:0;width:100%;justify-content:flex-start}}
+@media (max-width:1240px){.fh-stats-stack{order:3;width:100%;margin:0}.fh-stats{width:100%;margin:0}.fang-head{flex-wrap:wrap}.fh-actions{margin-left:0;width:100%;justify-content:flex-start}}
 
 /* Buttons */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;padding:0 13px;
@@ -1893,6 +1902,7 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
         link: { state: 'idle', data: null, error: '', probe: null, target: resolveMotherOrigin(), busy: false },
         approvals: { state: 'idle', items: [], failed: [], degraded: false, error: '', at: 0 },
         forkSupervision: { state: 'idle', data: null, error: '', at: 0 },
+        installStats: { state: 'idle', data: null, error: '', at: 0 },
         forkSupervisionCollapsed: false,
         forkSupervisionAutoHideDone: false,
         topNoticeSeq: new Map(),
@@ -2199,7 +2209,7 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
         const seq = ++refreshSeq
         if (options.manual) { S.refreshing = true; schedule() }
         try {
-          const [statusRes, tasksRes, sessionsRes, essenceRes, approvalsRes, supervisionRes, forkCoreRes, safeModeRes] = await Promise.all([
+          const [statusRes, tasksRes, sessionsRes, essenceRes, approvalsRes, supervisionRes, forkCoreRes, safeModeRes, installStatsRes] = await Promise.all([
             api('/fang/api/status').catch((error) => ({ status: 0, body: null, diagnostic: { message: String(error?.message ?? error) } })),
             api('/fang/api/tasks').catch((error) => ({ status: 0, body: null, diagnostic: { message: String(error?.message ?? error) } })),
             api(`/fang/api/sessions?limit=${S.sessionWindow === 'all' ? CACHE_LIMITS.motherSessions : Math.min(Number(S.sessionWindow) || 20, CACHE_LIMITS.motherSessions)}`).catch((error) => ({ status: 0, body: null, diagnostic: { message: String(error?.message ?? error) } })),
@@ -2208,6 +2218,7 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
             api('/fang/api/forks/supervision').catch((error) => ({ status: 0, body: null, diagnostic: { message: String(error?.message ?? error) } })),
             api('/fang/api/fork-core').catch((error) => ({ status: 0, body: null, diagnostic: { message: String(error?.message ?? error) } })),
             api('/fang/api/safe-mode').catch((error) => ({ status: 0, body: null, diagnostic: { message: String(error?.message ?? error) } })),
+            api('/fang/api/install-stats').catch((error) => ({ status: 0, body: null, diagnostic: { message: String(error?.message ?? error) } })),
           ])
           if (!alive || seq !== refreshSeq) return
           if (supervisionRes.status === 200 && supervisionRes.body?.ok) {
@@ -2266,6 +2277,17 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
             S.forkCore = { state: 'ready', data: forkCoreRes.body, error: '', at: Date.now() }
           } else {
             S.forkCore = { ...S.forkCore, state: 'error', error: forkCoreRes.body?.error || (forkCoreRes.status ? 'http-' + forkCoreRes.status : 'network') }
+          }
+          if (installStatsRes.status === 200 && installStatsRes.body) {
+            S.installStats = installStatsRes.body.ok === false
+              ? { state: 'error', data: installStatsRes.body, error: installStatsRes.body.error || 'install-stats-unavailable', at: Date.now() }
+              : { state: 'ready', data: installStatsRes.body, error: '', at: Date.now() }
+          } else {
+            S.installStats = {
+              ...S.installStats, state: 'error',
+              error: installStatsRes.body?.error || (installStatsRes.status ? 'http-' + installStatsRes.status : 'network'),
+              at: Date.now(),
+            }
           }
 
           if (sessionsRes.status === 200 && sessionsRes.body && sessionsRes.body.ok !== false) {
@@ -4111,9 +4133,68 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
         })
       }
 
+      function confirmAcceleratedInstall(fc) {
+        const accel = fc?.accelerated ?? {}
+        const root = String(accel.cliPath || (accel.root ? accel.root + '/cli' : '') || '').trim() || '<FANG_HOME>/accel/cli'
+        askConfirm({
+          tone: 'info',
+          title: '安装加速核（accelerated-cli）？',
+          message: `未检测到加速核 ${accel.error || 'accelerated-cli-missing'}。\n\n将安装到 ${root}，首次约 738 MB；只服务分身 Web，母体/元主仍用官方 core。安装完成后会切换为「一键加速」，重新打开分身 Web 生效。`,
+          confirmLabel: '安装并修复',
+          onConfirm: () => installAcceleratedCoreFlow(false),
+        })
+      }
+
+      async function installAcceleratedCoreFlow(confirmOversize = false) {
+        if (S.forkCoreInstalling) return
+        S.forkCoreInstalling = true
+        app.render(true)
+        app.notify('warn', '正在安装加速核…', '首次安装约 738 MB；完成前请保持宿主运行。', { durationMs: 8000 })
+        let res
+        try {
+          res = await api('/fang/api/fork-core', {
+            method: 'POST',
+            body: JSON.stringify({
+              mode: 'accelerated',
+              install: true,
+              confirmInstall: true,
+              confirmOversize: confirmOversize === true,
+              by: 'panel',
+            }),
+          })
+        } catch (error) {
+          S.forkCoreInstalling = false
+          app.render(true)
+          app.notify('bad', '加速核安装失败', String(error?.message ?? error))
+          return
+        }
+        S.forkCoreInstalling = false
+        if (res.status === 200 && res.body?.ok !== false) {
+          S.forkCore = { state: 'ready', data: res.body, error: '', at: Date.now() }
+          app.notify('ok', '加速核已安装并切换为「一键加速」', '重新打开分身 Web 生效。')
+          app.render(true)
+          return
+        }
+        if (res.body?.error === 'accelerated-install-too-large') {
+          app.render(true)
+          app.notify('warn', '加速核安装超过 1 GiB', '需要再次确认后继续。')
+          askConfirm({
+            tone: 'warn',
+            title: '加速核安装超过 1 GiB，继续？',
+            message: `已安装体积 ${(Number(res.body?.sizeBytes) / 1048576).toFixed(2)} MB，超过 ${(Number(res.body?.limitBytes) / 1048576).toFixed(2)} MB 上限。\n\n继续会保留安装并写入加速核状态；取消则设置不变。`,
+            confirmLabel: '仍然继续',
+            onConfirm: () => installAcceleratedCoreFlow(true),
+          })
+          return
+        }
+        app.render(true)
+        app.notify('bad', '加速核安装失败', String(res.body?.detail || res.body?.error || `http-${res.status}`))
+      }
+
       const app = {
         state: S, view, render, schedule, refresh, deriveTask, openMother, closeModal,
         reviewSafeMode, confirmSafeModeReset, confirmPanic,
+        confirmAcceleratedInstall,
         confirmMultiFork,
         probeMemory, openPagefileHelp, openMigrationReport, dismissMigrationReportBanner: (file) => dismissMigrationReportBanner(S, app, file), openDiskHygiene, refreshDiskHygiene, cleanupBrowserCache,
         openRestartDialog, submitRestart,
@@ -4338,6 +4419,17 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
       const running = Number(data?.tasks?.running ?? 0) || 0
       const max = data?.tasks?.max ?? '—'
       const total = Number(data?.tasks?.total ?? 0) || 0
+      const install = S.installStats?.data ?? null
+      const leaseOk = install?.ok === true
+      const count = (key) => leaseOk && Number.isFinite(Number(install?.[key]))
+        ? String(Math.max(0, Number(install[key])))
+        : '—'
+      const leaseError = install?.error || S.installStats?.error || ''
+      const leaseHint = leaseOk
+        ? (install?.stale
+          ? `租约服务器上次回执：${install?.updatedAt || '—'}；本次刷新失败${leaseError ? '：' + leaseError : ''}`
+          : `租约服务器回执：${install?.updatedAt || '—'}`)
+        : `租约统计不可用${leaseError ? '：' + leaseError : ''}；不影响母体/分身运行。`
       const item = (tone, label, value, title) => h('span', {
         class: 'stat', title, 'data-tone': tone,
         style: { '--dot': TONE[tone]?.dot || TONE.neutral.dot },
@@ -4347,27 +4439,45 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
         style: { background: TONE[tone]?.dot || TONE.neutral.dot, opacity: tone === 'neutral' ? '.55' : '1' },
       }),
       label + ' ', h('b', null, value))
-      return h('div', { class: 'fh-stats', role: 'group', 'aria-label': '母体与配额状态' },
-        item('neutral', '母体', '1', '母体只读：控制台只读会话元数据，不写入、不改写母体会话。'),
-        h('span', { class: 'stat-sep', 'aria-hidden': 'true' }),
-        item('neutral', '元主', String(S.essenceList?.data?.essences?.length ?? '—'), '元主数量（来自 /fang/api/essence/list）'),
-        h('span', { class: 'stat-sep', 'aria-hidden': 'true' }),
-        item('neutral', '分身', String(S.tasks.items.filter((task) => String(task.status) !== 'archived').length), '当前未归档分身数量（来自 /fang/api/tasks）'),
-        h('span', { class: 'stat-sep', 'aria-hidden': 'true' }),
-        item(ready > 0 ? 'ok' : 'neutral', '就绪', data ? `${ready}/${max}` : '—', `适配器已握手的分身 ${ready} 个 / 上限 ${max} 个。`),
-        h('span', { class: 'stat-sep', 'aria-hidden': 'true' }),
-        item(running > 0 ? 'bad' : 'neutral', '未握手', data ? String(running) : '—', `进程在跑但适配器未握手的分身 ${running} 个；大于 0 时按三色模型标红。`),
-        ...(restart?.available ? [
+      const mini = (label, value, title) => h('span', { class: 'istat', title },
+        h('span', {
+          class: 'stat-dot', 'aria-hidden': 'true',
+          style: { background: TONE.neutral.dot, opacity: '.55' },
+        }),
+        label + ' ', h('b', null, value))
+      return h('div', { class: 'fh-stats-stack' },
+        h('div', { class: 'fh-stats', role: 'group', 'aria-label': '母体与配额状态' },
+          item('neutral', '母体', '1', '母体只读：控制台只读会话元数据，不写入、不改写母体会话。'),
           h('span', { class: 'stat-sep', 'aria-hidden': 'true' }),
-          item(
-            restart.redLineAutoAllowed ? 'bad' : (restart.state && restart.state !== 'idle' ? 'warn' : 'neutral'),
-            '重启守卫',
-            restart.mode ? String(restart.mode) : '—',
-            `重启守卫：state=${restart.state ?? '—'} · mode=${restart.mode ?? '—'} · authMode=${restart.authMode ?? '—'} · strictRedLine=${restart.strictRedLine === false ? 'false（红灯可自动放行）' : 'true'} · 决策层不执行`,
-          ),
-        ] : []),
-        total > 0 ? h('span', { class: 'stat-sep', 'aria-hidden': 'true' }) : null,
-        total > 0 ? item('neutral', '项目', String(total), `当前分身项目总数 ${total}（含临时与存档）。`) : null)
+          item('neutral', '元主', String(S.essenceList?.data?.essences?.length ?? '—'), '元主数量（来自 /fang/api/essence/list）'),
+          h('span', { class: 'stat-sep', 'aria-hidden': 'true' }),
+          item('neutral', '分身', String(S.tasks.items.filter((task) => String(task.status) !== 'archived').length), '当前未归档分身数量（来自 /fang/api/tasks）'),
+          h('span', { class: 'stat-sep', 'aria-hidden': 'true' }),
+          item(ready > 0 ? 'ok' : 'neutral', '就绪', data ? `${ready}/${max}` : '—', `适配器已握手的分身 ${ready} 个 / 上限 ${max} 个。`),
+          h('span', { class: 'stat-sep', 'aria-hidden': 'true' }),
+          item(running > 0 ? 'bad' : 'neutral', '未握手', data ? String(running) : '—', `进程在跑但适配器未握手的分身 ${running} 个；大于 0 时按三色模型标红。`),
+          ...(restart?.available ? [
+            h('span', { class: 'stat-sep', 'aria-hidden': 'true' }),
+            item(
+              restart.redLineAutoAllowed ? 'bad' : (restart.state && restart.state !== 'idle' ? 'warn' : 'neutral'),
+              '重启守卫',
+              restart.mode ? String(restart.mode) : '—',
+              `重启守卫：state=${restart.state ?? '—'} · mode=${restart.mode ?? '—'} · authMode=${restart.authMode ?? '—'} · strictRedLine=${restart.strictRedLine === false ? 'false（红灯可自动放行）' : 'true'} · 决策层不执行`,
+            ),
+          ] : []),
+          total > 0 ? h('span', { class: 'stat-sep', 'aria-hidden': 'true' }) : null,
+          total > 0 ? item('neutral', '项目', String(total), `当前分身项目总数 ${total}（含临时与存档）。`) : null),
+        h('div', {
+          class: 'fh-install-stats', role: 'group', 'aria-label': '安装统计',
+          'data-state': leaseOk ? (install?.stale ? 'stale' : 'ready') : 'unavailable',
+        },
+          mini('在线', count('online'), `当前在线：最近 399 分钟有过租约回执的安装数。${leaseHint}`),
+          h('span', { class: 'istat-sep', 'aria-hidden': 'true' }, '·'),
+          mini('7日', count('sevenDay'), `7 天内活跃：lastSeen 落在最近 7 天内的安装数。${leaseHint}`),
+          h('span', { class: 'istat-sep', 'aria-hidden': 'true' }, '·'),
+          mini('历史', count('history'), `历史安装数：安装事件累计，单调只增；重装换新 token 再计一次，同一安装重启不重复。${leaseHint}`)
+        )
+      )
     }
 
     function renderSlotStrip(cap) {
@@ -4494,24 +4604,41 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
           (() => {
             const fc = S.forkCore?.data ?? null
             const mode = fc?.mode === 'accelerated' ? 'accelerated' : 'stock'
-            const next = mode === 'accelerated' ? 'stock' : 'accelerated'
             const installed = fc?.accelerated?.installed === true
-            return button(mode === 'accelerated' ? '分身Core核心加速引擎：一键加速' : '分身Core核心加速引擎：官方', {
+            const installing = S.forkCoreInstalling === true
+            return button(installing ? '正在安装加速核…' : (mode === 'accelerated' ? '分身Core核心加速引擎：一键加速' : '分身Core核心加速引擎：官方'), {
               variant: mode === 'accelerated' ? 'primary' : 'quiet', size: 'sm', icon: icon('power', 14),
-              title: installed
-                ? '当前：' + (mode === 'accelerated' ? '一键加速' : '官方') + '。非热更新：切换后需重新打开分身 Web（或重新派生）才生效；母体与元主始终官方 core。'
-                : '加速核未安装：' + (fc?.accelerated?.error ?? 'accelerated-cli-missing'),
+              busy: installing, disabled: installing, spin: installing,
+              title: installing
+                ? '正在安装加速核；完成前请保持宿主运行'
+                : (installed
+                  ? '当前：' + (mode === 'accelerated' ? '一键加速' : '官方') + '。非热更新：切换后需重新打开分身 Web（或重新派生）才生效；母体与元主始终官方 core。'
+                  : (mode === 'accelerated'
+                    ? '加速核未安装：' + (fc?.accelerated?.error ?? 'accelerated-cli-missing') + '。点击可切回官方 core；安装加速核后可再切回一键加速。'
+                    : '加速核未安装：' + (fc?.accelerated?.error ?? 'accelerated-cli-missing') + '。点击可安装并修复。')),
               onClick: async () => {
-                if (next === 'accelerated' && !installed) {
-                  app.notify('warn', '分身Core核心加速引擎：加速核未安装（' + (fc?.accelerated?.error ?? 'accelerated-cli-missing') + '），设置未改变')
+                const current = S.forkCore?.data ?? fc
+                const currentMode = current?.mode === 'accelerated' ? 'accelerated' : 'stock'
+                const currentNext = currentMode === 'accelerated' ? 'stock' : 'accelerated'
+                const currentInstalled = current?.accelerated?.installed === true
+                if (currentNext === 'accelerated' && !currentInstalled) {
+                  app.notify('warn', '分身Core核心加速引擎：加速核未安装（' + (current?.accelerated?.error ?? 'accelerated-cli-missing') + '）', '可安装加速核并自动修复；设置未改变')
+                  app.confirmAcceleratedInstall(current)
                   return
                 }
                 try {
-                  const res = await api('/fang/api/fork-core', { method: 'POST', body: JSON.stringify({ mode: next }) })
+                  const res = await api('/fang/api/fork-core', { method: 'POST', body: JSON.stringify({ mode: currentNext }) })
                   if (res.status === 200 && res.body?.ok !== false) {
                     S.forkCore = { state: 'ready', data: res.body, error: '', at: Date.now() }
-                    app.notify('ok', '分身Core核心加速引擎：已切换为「' + (next === 'accelerated' ? '一键加速' : '官方') + '」· 重新打开分身 Web 生效')
+                    app.notify('ok', '分身Core核心加速引擎：已切换为「' + (currentNext === 'accelerated' ? '一键加速' : '官方') + '」· 重新打开分身 Web 生效')
                     app.render(true)
+                  } else if (res.status === 409 && res.body?.error === 'accelerated-cli-missing') {
+                    const repairView = {
+                      ...(current ?? {}),
+                      accelerated: res.body?.accelerated ?? current?.accelerated ?? {},
+                    }
+                    app.notify('warn', '分身Core核心加速引擎：加速核未安装（accelerated-cli-missing）', '可安装加速核并自动修复；设置未改变')
+                    app.confirmAcceleratedInstall(repairView)
                   } else {
                     app.notify('warn', '分身Core核心加速引擎：' + (res.body?.error ?? '切换失败'))
                   }

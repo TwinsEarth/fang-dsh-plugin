@@ -10,8 +10,11 @@
 
 > **v3.10.6 / v3.10.7 弃用**：两者 npm tarball 实际为 424 entries（212 个 AppleDouble `._*`），包含 `locale/._en.json`，会触发 DSH 包元信息错误；`fileCount=424` 不是 ghost 元数据。修复版为 v3.10.8（构建时 `COPYFILE_DISABLE=1` + 原始 tar 头门禁），3.10.6 / 3.10.7 在 npm 上标记 deprecated，GitHub `v3.10.7` tag 仅保留为历史。
 
+> **v3.11.0 未发布 / v3.11.1 跳号豁免**：3.11 线没有 v3.11.0 tag、npm 版本或发布记录。用户明确指定 3.11 线首个发布为 v3.11.1；豁免记录见 [RELEASE-WAIVER-v3.11.1](RELEASE-WAIVER-v3.11.1.md)。v3.11.1 承载加速核一键安装修复与安装统计第二行。
+
 | 版本 | 主题 | 发布记录 | 审计 |
 |---|---|---|---|
+| v3.11.1 | 分身 Core 加速核一键安装修复；瓮城 Header 第二行安装统计「在线 / 7日 / 历史」 | [RELEASE-v3.11.1](RELEASE-v3.11.1.md) | [AUDIT-v3.11.1](AUDIT-v3.11.1.md) |
 | v3.10.10 | 分身卡片显示真实会话日志体积（MB）；修正 `FANG_VERSION` 与包版本不一致 | [RELEASE-v3.10.10](RELEASE-v3.10.10.md) | [AUDIT-v3.10.10](AUDIT-v3.10.10.md) |
 | v3.10.8 | 修复 macOS 构建 tarball 的 AppleDouble 污染：构建设置 `COPYFILE_DISABLE=1`，发布门禁改用原始 tar 头解析；3.10.6 / 3.10.7 弃用 | [RELEASE-v3.10.8](RELEASE-v3.10.8.md) | [AUDIT-v3.10.8](AUDIT-v3.10.8.md) |
 | v3.10.7 | `fangctl appledouble`：只读检查 `._*` / `.DS_Store`，`--fix` 隔离到可回滚目录；doctor 接入；EB-31 | [RELEASE-v3.10.7](RELEASE-v3.10.7.md) | [AUDIT-v3.10.7](AUDIT-v3.10.7.md) |

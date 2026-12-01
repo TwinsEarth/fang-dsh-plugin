@@ -225,7 +225,7 @@ async function main() {
   let child = null
   let stdout = ''
   let stderr = ''
-  const env = { ...process.env, DSH_HOME: homeRoot, DSH_PROFILE: 'e2e', DSH_PROFILE_DIR: profileDir, FANG_CONTRACT_TEST_HOOKS: '1' }
+  const env = { ...process.env, DSH_HOME: homeRoot, DSH_PROFILE: 'e2e', DSH_PROFILE_DIR: profileDir, FANG_CONTRACT_TEST_HOOKS: '1', FANG_INSTALL_STATS_DISABLED: '1' }
   delete env.DSH_FANG_ROLE
   delete env.DSH_FANG_TASK_ID
 
@@ -342,6 +342,11 @@ async function main() {
       && typeof fc.forks?.stock === 'number' && typeof fc.forks?.accelerated === 'number',
       JSON.stringify({ status: forkCore.status, mode: fc.mode, sessionMode: fc.sessionMode, accel: fc.accelerated ?? null }).slice(0, 200))
     check('fork-core essence is pinned to stock', fc.essence === 'stock')
+    const installStats = await api('/fang/api/install-stats')
+    check('GET /fang/api/install-stats 200 + disabled in e2e', installStats.status === 200
+      && installStats.body?.lease?.enabled === false
+      && installStats.body?.lease?.identity === null,
+      JSON.stringify({ status: installStats.status, lease: installStats.body?.lease ?? null }).slice(0, 200))
     const modeBefore = fc.mode
     if (fc.accelerated?.installed !== true) {
       // 未安装加速核：服务端必须 fail-closed（409 + unchanged），且设置不被修改。

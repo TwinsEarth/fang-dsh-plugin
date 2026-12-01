@@ -68,7 +68,7 @@ import { DEFAULT_FORK_SEED, applyForkSeedToProfile } from '../lib/fork-seed.mjs'
 import { loadAcceleratedKnownEventTypes, normalizeCoreMode, pruneAliasStubs, sanitizeAcceleratedForkSessions, writeAcceleratedForkProfile } from '../lib/accelerated-fork.mjs'
 import { OFFICIAL_EXPERIMENTAL_BUNDLES, NODE_COMPAT_BUNDLE, parsePatchEntries, serializePatchEntries } from '../lib/essence.mjs'
 import { DEEPSEEK_SCOPE, DSH_SCOPES, TWINSEARTH_SCOPE, engineRangeOf, normalizeProfilePackage, packageBasename, packageScope, resolveCoreScope, resolveDshVersion, resolveInstalledPackage, satisfiesDshRange, scopeVariant } from '../lib/profile-compat.mjs'
-import { accelNodeModulesRoot, acceleratedCoreInfo, resolveAcceleratedCore } from '../lib/accelerated-install.mjs'
+import { accelNodeModulesRoot, acceleratedCoreInfo, installAcceleratedCore, resolveAcceleratedCore } from '../lib/accelerated-install.mjs'
 import { buildJobHostArgs, jobObjectPaths, jobObjectSummary, readJobReady, resolveJobHostPath, JOB_HEARTBEAT_GRACE_MS, JOB_HEARTBEAT_TIMEOUT_MS } from '../lib/job-object.mjs'
 import { DEFAULT_MAX_FORKS, HARD_MAX_FORKS } from '../lib/fork-capacity.mjs'
 
@@ -2465,6 +2465,23 @@ function applyForkExperimentalSurface(profileDir, { roots = [], coreScope = DEFA
       runtimeSupervise = enabled === true
       try { audit(AUDIT.FORK_SUPERVISION, { enabled: runtimeSupervise }) } catch { /* audit optional */ }
       return { ok: true, enabled: runtimeSupervise }
+    },
+    /**
+     * Install or repair the accelerated CLI under the same FANG_HOME that
+     * coreStatus() reads. The panel uses this after an explicit user confirm;
+     * this method never flips the fork-core setting itself.
+     */
+    async installAccelerated(options = {}) {
+      const acceleratedHome = acceleratedHomeDir()
+        || (layout?.dataDir ? path.resolve(layout.dataDir, '..') : '')
+      if (!String(acceleratedHome).trim()) return { ok: false, error: 'fang-home-missing' }
+      return installAcceleratedCore({
+        fangHome: acceleratedHome,
+        version: options.version,
+        force: options.force === true,
+        confirmOversize: options.confirmOversize === true,
+        npmBin: options.npmBin,
+      })
     },
     /**
      * Read-only accelerated-core view for the mother panel route (P0).

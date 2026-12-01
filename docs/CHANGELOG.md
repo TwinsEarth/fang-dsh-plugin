@@ -1,3 +1,43 @@
+## v3.11.1（2026-12-01，发布）
+**主题：分身 Core 加速核一键安装修复 + 瓮城面板安装统计第二行（在线/7日/历史）**
+
+> 版本注记：v3.11.0 从未创建 tag 或发布，3.11 线首个发布由用户指定为 v3.11.1；跳号豁免见 `docs/RELEASE-WAIVER-v3.11.1.md`。
+
+### 修复
+- `src/plugins/forker.mjs`：新增 `installAccelerated(options)`，在同一个 `FANG_HOME` 下调用 `installAcceleratedCore()` 安装/修复加速核；安装失败返回结构化错误，不切换 `fork-core` 设置。
+- `src/plugins/orchestrator.mjs`：`POST /fang/api/fork-core` 在 `accelerated-cli-missing` 时保持 fail-closed，只有请求同时带 `install:true` 与 `confirmInstall:true` 才允许安装；安装后重新读取 `coreStatus()` 验证，通过后才持久化 `accelerated`。体积超限返回 `accelerated-install-too-large`，需 `confirmOversize:true` 才继续。
+- `client.js`：点击「分身Core核心加速引擎」遇到 `accelerated-cli-missing` 时弹出确认，用户确认后在同一次切档请求里带 `install:true` / `confirmInstall:true` 安装并修复；失败时保持原设置并显示错误，不再只弹警告。
+
+### 新增
+- `src/lib/install-stats.mjs`：安装身份与租约统计客户端。首次运行懒生成 32 字节随机 token，写入包根 `.fang-install.json`（`0600`，临时文件 + rename）；包根不可写时降级为 `sha256("path:"+realpath(packageRoot)+"|host:"+hostname)`，标记 `source:'path-host'` / `degraded:true`，这是唯一不重复计数的降级情况。
+- `GET /fang/api/install-stats`：返回 `online / sevenDay / history` 与租约状态。在线 = 最近 399 分钟内有租约回执的安装数；7日 = `lastSeen` 落在最近 7 天内的安装数；历史 = 安装事件累计、单调只增，同一 token 重启不重复，重装换新 token 再计一次。
+- `client.js`：瓮城 Header 改为纵向 `.fh-stats-stack`。第一行原 `.fh-stats` 胶囊内容完全不变；第二行 `.fh-install-stats` 显示「在线 X · 7日 Y · 历史 Z」，带小圆点、`title` 口径说明和 `data-state=ready/stale/unavailable`；租约不可达时三个值显示 `—`。
+- `tools/lease-server/server.py` + `fang-lease.service`：SQLite 租约服务，`POST /v1/lease`、`GET /v1/stats`、`GET /health`；`Store` 使用 `isolation_level=None` + 显式 `BEGIN IMMEDIATE`，避免事务嵌套错误。
+- 配置项：`installStatsEnabled`（默认 true）、`installStatsLeaseUrl`（默认 `http://43.142.74.71:38080`）、`installStatsHeartbeatMs`（默认 30 分钟）、`installStatsCacheMs`（默认 60 秒）；`FANG_LEASE_URL` 可覆盖地址，`FANG_INSTALL_STATS_DISABLED=1` 可完全关闭。
+- `.npmignore`：排除运行时 `.fang-install.json` 与临时 token 文件，安装身份不进入 npm 包。
+
+### 回归
+- `test/install-stats.test.mjs`：token 复用、包根只读降级、heartbeat/缓存、disabled 模式，4/4 pass。
+- `test/fork-core-install-route.test.mjs`：无确认不安装、仅 `install` 不安装、`install+confirmInstall` 安装并持久化、后续点击不重复安装，1/1 pass。
+- `test/client-fork-core-dom.test.mjs`：新增两条 Header DOM 回归，覆盖第一行五个标签保持、第二行数值渲染、不可用时三个 `—`；7/7 pass。
+- 定向重跑此前失败集 16 个文件：161/161 pass；全量：1688 tests / 1675 pass / 0 fail / 3 skipped / 10 todo（446.5s）；`npm run acceptance` GREEN，e2e 126/126（44.0s）；allow-list routes=130 / findings=0；main-city source grade=A / blockers=0。
+- 隔离宿主实测：安装统计路由返回 `online:1, sevenDay:1, history:1`；面板第二行实际渲染「在线 1 · 7日 1 · 历史 1」，第一行五标签完整，`.fh-stats-stack` 两个子节点，第二行 `data-state=ready`。
+
+### 发布注记
+- 本版是 3.11 线首个发布；不补发 v3.11.0，不改写 v3.10.10 及更早 tag。
+- 已知风险：租约服务当前为公网 HTTP、无鉴权，任何客户端都可以 POST 伪造 token 抬高历史计数；该计数仅用于面板展示，不作为计费或可信审计依据。后续版本应加共享密钥、签名或来源限制。
+
+### 边界（本版明确不做的事）
+- 不改第一行「母体 / 元主 / 分身 / 就绪 / 未握手」胶囊的内容与顺序。
+- 不改会话日志写入、压缩、保留策略；不移动、不删除任何会话文件。
+- 不触碰 DSH 宿主原生「队列 N」入口、其他插件或 DSH 客户端 profile；本地安装只通过安全部署脚本执行。
+- 不把安装统计接入计费、权限或任何强一致业务判断。
+
+### 回滚锚点
+- 升级前快照/上一代目录：active-v3.11.1-pre（母体）；merged-v3.11.1-pre（原身）；plugin-snapshot-<ts>（插件层）
+- 上一稳定发布：v3.10.10（npm / GitHub tag / Release 均保留）
+
+
 ## v3.10.10（2026-12-01，发布）
 **主题：分身卡片显示真实会话日志体积（MB）；修正 `FANG_VERSION` 与包版本不一致**
 
