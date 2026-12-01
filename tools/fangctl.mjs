@@ -24,6 +24,7 @@ import {
 } from '../src/kernel/index.mjs'
 import { readRestartStatus, clearCrashLoopSafeMode } from '../src/lib/restart-contract.mjs'
 import { findAppleDouble, quarantineAppleDouble } from './release/clean-apple-double.mjs'
+import { findAliasStubs, inspectSubagentCompat } from './release/profile-diagnostics.mjs'
 
 function parseArgs(argv) {
   const args = { _: [] }
@@ -423,6 +424,12 @@ function cmdDoctor(layout) {
   check('profile', exists(profileDir), profileDir)
   const sidecars = collectAppleDouble(profileDir)
   check('appledouble', sidecars.length === 0, sidecars.length ? `${sidecars.length} 个残留；运行 fangctl appledouble --fix` : '无 macOS ._* / .DS_Store 残留')
+  const aliasStubs = findAliasStubs(profileDir)
+  check('alias-stubs', aliasStubs.count === 0, aliasStubs.count ? `${aliasStubs.count} 个 0.0.0-fang-alias 替身包：${aliasStubs.names.join(', ')}（会穿透/污染母 profile）` : '无 0.0.0-fang-alias 替身包')
+  const subagent = inspectSubagentCompat({ profileDir })
+  check('subagent-compat', subagent.compatible, subagent.installed
+    ? `${subagent.reason}${subagent.command ? `；建议：${subagent.command}` : ''}`
+    : 'dsh-tool-subagent 未安装（无兼容性告警）')
   // Bundle rows do not live in cordis.patch.yml: a bundle is listed in the profile
   // package.json (dsh.profile.bundles) and contributes its own patch layer.
   let pkg = null

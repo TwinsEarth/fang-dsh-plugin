@@ -2934,6 +2934,19 @@ test('orchestrator: EssenceManager conflicted/failed recompute raises a decision
   }
 })
 
+test('orchestrator: v3.11.3 stock sync prunes mother + fork before the no-op early return', () => {
+  const source = fs.readFileSync(path.join(import.meta.dirname, '..', 'src', 'plugins', 'orchestrator.mjs'), 'utf8')
+  const start = source.indexOf('const syncForkCoreMode')
+  const end = source.indexOf('const branchStore', start)
+  assert.ok(start >= 0 && end > start, 'syncForkCoreMode block must exist')
+  const block = source.slice(start, end)
+  const pruneAt = block.indexOf("if (desired === 'stock')")
+  const returnAt = block.indexOf('if (!task || (desired === current && !force))')
+  assert.ok(pruneAt >= 0 && returnAt > pruneAt, 'stock prune must run before the no-op return')
+  assert.match(block, /pruneStockCoreAliasStubs\(templateDir\(\), 'sync-stock-mother'\)/)
+  assert.match(block, /path\.join\(task\.homeDir, 'profiles', task\.profile\)/)
+})
+
 test('orchestrator: mirror upgrade failure raises a decision ticket instead of only logging', async () => {
   const submitted = []
   const center = {

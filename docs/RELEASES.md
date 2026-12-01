@@ -14,6 +14,7 @@
 
 | 版本 | 主题 | 发布记录 | 审计 |
 |---|---|---|---|
+| v3.11.3 | 修复加速核替身包穿透母 profile 导致 DSH 启动崩溃：写桩前物化 `@deepseek-ai`、stock 每次 prune、条件式 default 导出；subagent 代际诊断 | [RELEASE-v3.11.3](RELEASE-v3.11.3.md) | [AUDIT-v3.11.3](AUDIT-v3.11.3.md) |
 | v3.11.2 | 根治 macOS 加速核安装：跨平台 npm 解析 + npmjs registry 隔离；隐藏瓮城 Header 副标题 | [RELEASE-v3.11.2](RELEASE-v3.11.2.md) | [AUDIT-v3.11.2](AUDIT-v3.11.2.md) |
 | v3.11.1 | 分身 Core 加速核一键安装修复；瓮城 Header 第二行安装统计「在线 / 7日 / 历史」 | [RELEASE-v3.11.1](RELEASE-v3.11.1.md) | [AUDIT-v3.11.1](AUDIT-v3.11.1.md) |
 | v3.10.10 | 分身卡片显示真实会话日志体积（MB）；修正 `FANG_VERSION` 与包版本不一致 | [RELEASE-v3.10.10](RELEASE-v3.10.10.md) | [AUDIT-v3.10.10](AUDIT-v3.10.10.md) |

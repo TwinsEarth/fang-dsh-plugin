@@ -818,6 +818,18 @@ export function apply(ctx, config) {
   /** 当前开关期望的分身核心。 */
   const desiredForkCoreMode = () => normalizeCoreMode(forkCoreSettings().mode)
   /**
+   * v3.11.3: stock 核绝不能看到加速核的 `0.0.0-fang-alias` 替身包。
+   * 即使本次没有 reprovision（desired === current === stock），切回/重启前也要清一次，
+   * 否则上一次加速分身写进母 profile 的替身包会让官方核心在下次启动时整排 pending。
+   */
+  const pruneStockCoreAliasStubs = (profileDir, reason) => {
+    const result = pruneAliasStubs(profileDir)
+    if (result?.removed?.length) {
+      try { audit('fang/fork-core-alias-pruned', { profileDir, reason, removed: result.removed }) } catch { /* audit optional */ }
+    }
+    return result
+  }
+  /**
    * 开关不是热更新：重新打开（restore/autostart）分身时才应用。
    * 分身是生产盘——每次打开本来就会从模板重放 profile 配置，因此换核等价于重放一次：
    *   official ←→ accelerated 需要重新 provision（profile 形状不同），会话目录不动。
@@ -827,6 +839,14 @@ export function apply(ctx, config) {
     const force = options?.force === true
     const desired = desiredForkCoreMode()
     const current = normalizeCoreMode(task?.coreMode)
+    // v3.11.3: cleanup must happen before the no-op early return. A stock task that was
+    // already stock has no reprovision, but its mother/fork profile may still carry stubs.
+    if (desired === 'stock') {
+      pruneStockCoreAliasStubs(templateDir(), 'sync-stock-mother')
+      if (task?.homeDir && task?.profile) {
+        pruneStockCoreAliasStubs(path.join(task.homeDir, 'profiles', task.profile), 'sync-stock-fork')
+      }
+    }
     // 2026-11-22：重新打开/换核前先捕获元主 Web 的最新插件设置，保证分身与元主同步。
     if (task?.essenceId) {
       captureEssenceRuntimeIfPresent(task.essenceId)

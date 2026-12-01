@@ -58,6 +58,19 @@ macOS GUI 宿主的 PATH 里没有 npm 时，旧实现直接 `spawn('npm')`，�
 
 这些只作用于本次安装，不修改用户全局/项目 npm 配置；用户级 `@twinsearth:registry=https://npm.pkg.github.com` 与默认 npmmirror 不会再把 tarball 改写或 404。解析失败返回结构化 `npm-not-found` 与 `searched` 轨迹，面板给出可操作提示，不再显示裸 `spawn npm ENOENT`。
 
+### 3.2 替身包写入边界（v3.11.3）
+
+静态加速核把 `@deepseek-ai/*` 导入映射到 `@twinsearth/*`。旧实现直接在 `profile/node_modules/@deepseek-ai` 下写 `0.0.0-fang-alias` 桩；当该目录是目录链接（macOS/Linux symlink、Windows NTFS Junction）时，写入会穿透到母 profile，母 profile 下次以 stock 核启动会因命名空间对象桩被判为非法插件。
+
+v3.11.3 起：
+
+1. 写任何桩前先 `ensureRealDirectory(profile/node_modules/@deepseek-ai, { preserveEntries:true })`：`lstat` 识别 symlink/junction，先 `unlink`（Windows 失败回退 `rmdir`），再建真实目录；把链接目标里的真实包逐个恢复到新目录，`0.0.0-fang-alias` 桩不恢复。
+2. 每个 stub 根目录写前再执行一次 `ensureRealDirectory`；命中同名链接先断链。
+3. `writeAcceleratedForkProfile()` 对 `profile/node_modules` 先物化，旧整树 junction 先断链。
+4. 失败返回 `alias-scope-not-real` / `alias-stub-not-real` / `profile-node-modules-not-real`，不落盘。
+
+`syncForkCoreMode(stock)` 在早退判断之前，对母 profile 与分身 profile 各执行一次 `pruneAliasStubs`（只删 `0.0.0-fang-alias`），因此即使本次没有 reprovision，也会清掉上次遗留的桩。
+
 ## 4. 验证
 
 ```powershell

@@ -89,6 +89,23 @@ node tools/fangctl.mjs appledouble --profile desktop --fix
 
 隔离目录为 `<dataDir>\archive\appledouble\<timestamp>\`；确认无误后可自行清理。`fangctl doctor` 也会显示这一项。
 
+### 6.1 加速核替身包与 subagent 自检（v3.11.3）
+
+升级后可用只读 doctor 检查 profile 是否残留 `0.0.0-fang-alias` 替身包，以及 `dsh-tool-subagent` 与核心 dsh 是否代际不兼容：
+
+```powershell
+# 源码树
+node tools/fangctl.mjs doctor --profile desktop
+
+# 已安装包
+node node_modules/@twinsearth/fang-dsh-plugin/tools/fangctl.mjs doctor --profile desktop
+```
+
+关注两项：
+
+- `alias-stubs`：PASS 表示没有替身包残留；FAIL 会列出包名。v3.11.3 起 `syncForkCoreMode(stock)` 会自动清理，无需手工删目录。
+- `subagent-compat`：`dsh-tool-subagent@0.2.1-rc.5` 与 dsh `0.2.2-rc.5` 不兼容时，doctor 会给出建议命令；doctor 不会自动修改 profile。
+
 ## 7. 回滚
 
 - 迁移只复制，旧源目录仍在；迁移前数据未删除。

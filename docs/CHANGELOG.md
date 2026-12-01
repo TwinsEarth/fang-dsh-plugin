@@ -1,3 +1,37 @@
+## v3.11.3（2026-12-01）
+**主题：根治加速核替身包穿透母 profile 导致的 DSH 启动炸弹（macOS / Windows / Linux 同一修法）**
+
+### 修复
+- `src/lib/accelerated-fork.mjs`：写任何 `@deepseek-ai/*` 替身包前，先对 `profile/node_modules/@deepseek-ai` 调 `ensureRealDirectory(..., { preserveEntries:true })`。若该路径是 symlink（POSIX）或 junction（Windows），先断链再建真实目录，并把链后的真实包（`cosmokit`、`schemastery` 等）逐个重新链接/复制回来；`@deepseek-ai` 作用域目录按包逐个物化，绝不再整域链接。`writeAcceleratedForkProfile()` 创建 `profile/node_modules` 后同样先物化，旧整树 junction 先断链。失败返回 `alias-scope-not-real` / `alias-stub-not-real` / `profile-node-modules-not-real`，不写入。
+- `src/lib/accelerated-fork.mjs`：替身包改为条件式导出。加速模块有 `default` 时生成 `export { default } from "<target>"` + `export * from "<target>"`；没有 `default` 时才保留 `import * as NS` + `export default NS`。已核实 8 个核心模块（`dsh-llm`、`dsh-session`、`dsh-agent`、`dsh-tools`、`dsh-system-prompt`、`dsh-user-approval`、`dsh-attachment`、`dsh-subprocess`）都有 `default`，不会再以命名空间对象冒充插件。
+- `src/plugins/orchestrator.mjs`：新增 `pruneStockCoreAliasStubs(profileDir, reason)`；`syncForkCoreMode()` 在 `desired === 'stock'` 时，**早退判断之前**对母 profile（`templateDir()`）与分身 profile（`task.homeDir/profiles/<profile>`）各执行一次 `pruneAliasStubs`。即使 `desired === current === stock && !force`、没有 reprovision，也会清掉上次加速分身遗留的替身包，并写 `fang/fork-core-alias-pruned` 审计。
+
+### 新增
+- `tools/release/profile-diagnostics.mjs`：只读诊断。`findAliasStubs()` 只识别 `version === 0.0.0-fang-alias` 的包；`inspectSubagentCompat()` 检测 `@deepseek-ai/dsh-tool-subagent` 与核心 dsh 的 0.2.x 代际差，stock 安装读不到 core 版本时按已知组合 `0.2.1-rc.5 → 0.2.2-rc.5` 推断，输出 `pnpm add @deepseek-ai/dsh-subagent-claude-code@0.2.2-rc.5 @deepseek-ai/dsh-subagent-codex@0.2.2-rc.5`。
+- `tools/fangctl.mjs`：`doctor` 增加 `alias-stubs`、`subagent-compat` 两项只读检查；两项均纳入安装包 `files`。
+
+### 测试
+- `test/accelerated-alias.test.mjs`：新增 default 导出断言、`@deepseek-ai` scope junction 防穿透、`node_modules` 整树 junction 防穿透；17/17 pass。
+- `test/forker-accelerated-sync.test.mjs`：3/3 pass。
+- `test/profile-diagnostics.test.mjs`：5 例覆盖 alias 识别、0.2.1/0.2.2 代际差、已知组合推断、同代通过、未安装静默；5/5 pass。
+- `test/orchestrator.test.mjs`：新增 stock autostart 在 `desired=current=stock`、无 reprovision 时仍清理母/分身 profile 的控制流测试；1/1 pass。
+- 定向 4 文件：26/26 pass；全量：**1681 pass / 0 fail / 13 skip**（217.0s）；e2e：**126/126**（5.7s）；allow-list routes=130 / findings=0。
+
+### 门禁（发布前必填，来自 dist/preflight.json）
+- tests: pass=1681 fail=0 skip=13（217.0s）
+- e2e: 126/126（5.7s）
+- routes: 130（allowlist findings=0） / plugins: 16
+- preflight: GREEN
+
+### 边界
+- 不修改用户 DSH profile、不热加载宿主、不重启宿主；替身包清理只在 fang 自己的 `syncForkCoreMode(stock)` 路径发生。
+- 不升级/不降级用户 profile 里的 subagent 依赖；`doctor` 只报告建议命令。
+- 不改变加速核 3.5.0 包内容与 1 GiB 体积门禁。
+
+### 回滚锚点
+- 上一稳定发布：v3.11.2（npm / GitHub tag / Release 均保留）。
+- 本地回滚：使用 `dist/dsh-fang-3.11.2.tgz` 重新部署；已删除的替身包不恢复（它们本来就是错误产物）。
+
 ## v3.11.2（2026-12-01）
 **主题：根治 macOS 加速核安装：npm 解析与 registry 隔离**
 
