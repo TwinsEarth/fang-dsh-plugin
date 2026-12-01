@@ -4547,7 +4547,8 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
           h('span', { class: 'fh-mark', 'aria-hidden': 'true' }, icon('gate', 24)),
           h('div', { class: 'fh-titles' },
             h('h1', { class: 'fh-title' }, '瓮城'),
-            h('span', { class: 'fh-sub' }, '母体 × 分身 · 三区控制台'))),
+            // 副标会挤压右侧在线统计的横向空间：按 UI 反馈隐藏，保留节点便于回溯。
+            h('span', { class: 'fh-sub', hidden: true }, '母体 × 分身 · 三区控制台'))),
         renderStats(S),
         S.status?.data?.layout?.legacyDataDetected
           ? chip('warn', '旧数据待迁移', { title: `当前仍在使用旧布局 ${S.status.data.layout.legacyDataDir || ''}；请停宿主后运行 node tools/migrate-fang-home.mjs --apply，迁入 ${S.status.data.layout.canonicalFangHome || 'D:\\ToFuture\\FangData'}` })

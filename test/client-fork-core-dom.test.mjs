@@ -286,6 +286,18 @@ test('header: install stats second row renders online/7d/history and keeps the f
   harness.window.close()
 })
 
+test('header: subtitle is hidden so it cannot claim width from install stats', async () => {
+  const harness = makeHarness()
+  mountConsole(harness)
+  const doc = harness.window.document
+  const sub = await waitFor(() => doc.querySelector('.fh-sub'))
+  assert.equal(sub.hidden, true, 'header subtitle must be hidden')
+  assert.equal(sub.getAttribute('hidden'), '', 'hidden attribute must be reflected in DOM')
+  assert.equal(harness.window.getComputedStyle(sub).display, 'none', 'hidden subtitle must not participate in layout')
+  assert.ok(doc.querySelector('.fh-stats-stack'), 'install stats stack must remain')
+  harness.window.close()
+})
+
 test('header: install stats unavailable renders em dashes instead of fake zeros', async () => {
   const harness = makeHarness({ installStats: { ok: false, error: 'lease-unreachable' } })
   mountConsole(harness)
