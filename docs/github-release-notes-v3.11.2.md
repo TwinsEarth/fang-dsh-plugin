@@ -13,7 +13,7 @@
 - e2e：126/126（93.9s）
 - 定向 9 文件：74/74 pass
 - macOS 真机：空 PATH 下解析到 Doubao 沙箱 Node 22.23.2 + npm 10.9.8；`npm view` 返回 npmjs tarball；安装参数与 env 隔离验证通过；未改 DSH profile。
-- 构建：`dsh-fang-3.11.2.tgz`，972826 bytes / 212 entries，sha256 `2320185b53e5764beb792ae9a1d575d207ed8dc6f20f75ed31a5564fb69e631b`
+- 构建：`dsh-fang-3.11.2.tgz`，972809 bytes / 212 entries，sha256 `5ea76585ad6f29c670ab658cb47d8e352ddeaab8e4287170094e566615753580`
 
 ### 边界
 

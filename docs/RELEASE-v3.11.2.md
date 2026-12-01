@@ -11,9 +11,9 @@
 | 包名 | `@twinsearth/fang-dsh-plugin` |
 | 版本 | `3.11.2` |
 | tarball | `dist/dsh-fang-3.11.2.tgz` |
-| 大小 | 972826 bytes |
+| 大小 | 972809 bytes |
 | 条目数 | 212 |
-| sha256 | `2320185b53e5764beb792ae9a1d575d207ed8dc6f20f75ed31a5564fb69e631b` |
+| sha256 | `5ea76585ad6f29c670ab658cb47d8e352ddeaab8e4287170094e566615753580` |
 | manifest | `dist/manifest.json` |
 | preflight | `dist/preflight.json`（GREEN） |
 
@@ -53,7 +53,7 @@
 - 全量：**1682 pass / 0 fail / 3 skip**（dist/preflight.json，597.7s）
 - e2e：**126/126**（93.9s）
 - allow-list：routes=130 / findings=0；crash-safety：10/10；main-city source：grade=A / blockers=0
-- 构建：`dist/dsh-fang-3.11.2.tgz`，972826 bytes / 212 entries，sha256 `2320185b...631b`；package smoke / crash-safety / allow-list / main-city package 均 PASS
+- 构建：`dist/dsh-fang-3.11.2.tgz`，972809 bytes / 212 entries，sha256 `5ea76585...3580`；package smoke / crash-safety / allow-list / main-city package 均 PASS
 
 ## macOS 真机验证
 

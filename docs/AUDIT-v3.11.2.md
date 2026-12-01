@@ -29,13 +29,14 @@
 - `node --check src/lib/accelerated-install.mjs` / `node --check client.js`：通过。
 - 定向 9 文件：74/74 pass（kernel、plugins-shape、role-extensions、accelerated-install、accelerated-install-budget、forker-accelerated-discovery、fork-core-install-route、fork-core-settings、client-fork-core-dom）。
 - `npm run acceptance`：GREEN；最终 `dist/preflight.json` tests pass=1682 / fail=0 / skip=3 / 597.7s；e2e=126/126 / 93.9s；allow-list routes=130 findings=0；main-city source grade=A / blockers=0；crash-safety 10/10；client `node --check` green。
-- `npm run build`：`dist/dsh-fang-3.11.2.tgz`，972826 bytes / 212 entries；sha256 `2320185b53e5764beb792ae9a1d575d207ed8dc6f20f75ed31a5564fb69e631b`；package smoke / crash-safety / allow-list / main-city package 均 PASS。
+- `npm run build`：`dist/dsh-fang-3.11.2.tgz`，972809 bytes / 212 entries；sha256 `5ea76585ad6f29c670ab658cb47d8e352ddeaab8e4287170094e566615753580`；package smoke / crash-safety / allow-list / main-city package 均 PASS。
+- 重建一致性：提交后重建的最终包与首轮验证包逐文件内容一致；SHA 差异仅来自 tar 元数据，最终发布以 `5ea76585...3580` 为准。
 - macOS 真机（MacMini，环境 `client:582478:3182448052014924`，2026-12-01）：
-  - 从发布 tarball 下载并解包，SHA-256 与构建一致 `2320185b...631b`。
+  - 从最终发布 tarball 下载并解包，SHA-256 与构建一致 `5ea76585...3580`；解包内容与首轮验证包 `diff -qr` 无差异。
   - `PATH=/usr/bin:/bin:/usr/sbin:/sbin` 下 `resolveNpmInvocation()` 命中 `node-bundled`：Doubao 沙箱 `.../bases/98670218.../bin/node` + `lib/node_modules/npm/bin/npm-cli.js`；`npm --version` = 10.9.8。
   - 模拟 `execPath=/Applications/DSH.app/Contents/MacOS/DSH` 时命中 `doubao-sandbox`，证明 DSH 宿主自身不带 npm 也能回退。
   - `npm view @twinsearth/dsh@3.5.0 dist.tarball`（带三项 registry 参数）返回 `https://registry.npmjs.org/@twinsearth/dsh/-/dsh-3.5.0.tgz`。
-  - `installAcceleratedCore()` fake spawn 捕获：`command` 为沙箱 node，args 含 `--registry=https://registry.npmjs.org/`、`--@twinsearth:registry=https://registry.npmjs.org/`、`--replace-registry-host=never`；子进程 env 为 npmjs；写入 `npmSource:'doubao-sandbox'`。
+  - 模拟 DSH 宿主执行 `installAcceleratedCore()`，fake spawn 捕获：`command` 为沙箱 node，args 含 `--registry=https://registry.npmjs.org/`、`--@twinsearth:registry=https://registry.npmjs.org/`、`--replace-registry-host=never`；子进程 env 为 npmjs；state 写入 `npmSource:'doubao-sandbox'`、`registry:'https://registry.npmjs.org/'`。
   - 现有 `~/.dsh/fang/accel` 仍为 `@twinsearth/dsh@3.5.0`（761,738,310 B），CLI `--version` = 3.5.0；`~/.dsh/profiles/desktop` 仍为 3.11.1，未改 profile、未热加载、未重启宿主。
 
 ## 风险与边界
