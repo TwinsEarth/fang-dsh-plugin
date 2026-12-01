@@ -1,5 +1,6 @@
 [![CI](https://github.com/TwinsEarth/fang-dsh-plugin/actions/workflows/ci.yml/badge.svg)](https://github.com/TwinsEarth/fang-dsh-plugin/actions/workflows/ci.yml)
-[![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.1-4D6BFE?logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH版本](https://img.shields.io/badge/DSH%E7%89%88%E6%9C%AC-0.2.2--rc.1-4D6BFE?logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
+[![awesome-dsh-plugin](https://img.shields.io/badge/awesome--dsh--plugin-listed-2f6feb?style=flat-square)](https://awesome-dsh-plugin.com)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE-CORE)
 [![SDK: MIT](https://img.shields.io/badge/SDK-MIT-green.svg)](LICENSE-SDK)
 [![npm latest](https://img.shields.io/npm/v/@twinsearth/fang-dsh-plugin.svg?label=npm&color=red)](https://www.npmjs.com/package/@twinsearth/fang-dsh-plugin)
