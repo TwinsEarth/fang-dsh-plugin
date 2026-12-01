@@ -9,9 +9,11 @@ import path from 'node:path'
 
 import {
   ACCEL_PACKAGE,
+  ACCEL_REGISTRY,
   accelNodeModulesRoot,
   acceleratedCoreInfo,
   acceleratedLayout,
+  buildInstallArgs,
   buildInstallCommand,
   checkCliCandidate,
   installAcceleratedCore,
@@ -19,6 +21,7 @@ import {
   isScriptEntry,
   readAcceleratedState,
   resolveAcceleratedCore,
+  resolveNpmInvocation,
   writeAcceleratedState,
 } from '../src/lib/accelerated-install.mjs'
 
@@ -127,17 +130,169 @@ test('installAcceleratedCore: reports npm failure and keeps no state', async () 
   assert.equal(readAcceleratedState(root), null)
 })
 
+test('installAcceleratedCore: resolves npm and passes npmjs registry isolation to the child', async () => {
+  const root = tmp('fang-accel-npm-')
+  const tools = tmp('fang-accel-npm-bin-')
+  const npmBin = path.join(tools, 'fake-npm')
+  fs.writeFileSync(npmBin, '#!/bin/sh\n')
+  let captured = null
+  const result = await installAcceleratedCore({
+    fangHome: root,
+    version: '3.5.0',
+    npmBin,
+    env: {},
+    spawnImpl: (command, args, options) => {
+      captured = { command, args, options }
+      fakeInstall(root, '3.5.0')
+      return {
+        stdout: { on: () => {} },
+        stderr: { on: () => {} },
+        once(event, cb) { if (event === 'exit') setTimeout(() => cb(0), 0); return this },
+        kill: () => {},
+      }
+    },
+  })
+  assert.equal(result.ok, true, JSON.stringify(result).slice(0, 1000))
+  assert.equal(result.npm.source, 'env:FANG_NPM_BIN')
+  assert.equal(result.npm.registry, ACCEL_REGISTRY)
+  assert.ok(captured.args.includes(`--registry=${ACCEL_REGISTRY}`))
+  assert.ok(captured.args.includes(`--@twinsearth:registry=${ACCEL_REGISTRY}`))
+  assert.ok(captured.args.includes('--replace-registry-host=never'))
+  assert.equal(captured.options.env.npm_config_registry, ACCEL_REGISTRY)
+  assert.equal(readAcceleratedState(root).registry, ACCEL_REGISTRY)
+  assert.equal(readAcceleratedState(root).npmSource, 'env:FANG_NPM_BIN')
+})
+
+test('installAcceleratedCore: an unusable explicit npm fails before spawn', async () => {
+  const root = tmp()
+  let spawned = 0
+  const result = await installAcceleratedCore({
+    fangHome: root,
+    npmBin: path.join(root, 'missing', 'npm'),
+    spawnImpl: () => { spawned += 1 },
+  })
+  assert.equal(result.ok, false)
+  assert.equal(result.error, 'npm-not-found')
+  assert.equal(spawned, 0)
+  assert.match(result.detail, /FANG_NPM_BIN/)
+})
+
 test('installAcceleratedCore: requires fangHome', async () => {
   const result = await installAcceleratedCore({ fangHome: '' })
   assert.equal(result.ok, false)
   assert.equal(result.error, 'fang-home-missing')
 })
 
-test('buildInstallCommand: pinned spec and prefix', () => {
+test('buildInstallCommand: pinned spec, npmjs registry and no mirror rewrite', () => {
   const spec = buildInstallCommand({ cliDir: 'C:/fang-home/accel/cli', version: '3.5.0', npmBin: 'npm' })
   assert.equal(spec.command, 'npm')
   assert.equal(spec.spec, '@twinsearth/dsh@3.5.0')
-  assert.deepEqual(spec.args, ['install', '--prefix', path.resolve('C:/fang-home/accel/cli'), '--no-audit', '--no-fund', '--loglevel=error', '@twinsearth/dsh@3.5.0'])
+  assert.equal(spec.registry, ACCEL_REGISTRY)
+  assert.deepEqual(spec.args, [
+    'install', '--prefix', path.resolve('C:/fang-home/accel/cli'),
+    '--no-audit', '--no-fund', '--loglevel=error',
+    `--registry=${ACCEL_REGISTRY}`,
+    `--@twinsearth:registry=${ACCEL_REGISTRY}`,
+    '--replace-registry-host=never',
+    '@twinsearth/dsh@3.5.0',
+  ])
+  assert.deepEqual(buildInstallArgs({ cliDir: 'C:/fang-home/accel/cli', version: '3.5.0' }), spec.args)
+})
+
+test('resolveNpmInvocation: explicit npm path wins and a JS CLI is spawned by its node', () => {
+  const root = tmp('fang-npm-resolve-')
+  const nodeBin = path.join(root, 'bin', 'node')
+  const npmCli = path.join(root, 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')
+  fs.mkdirSync(path.dirname(nodeBin), { recursive: true })
+  fs.mkdirSync(path.dirname(npmCli), { recursive: true })
+  fs.writeFileSync(nodeBin, '// fake node\n')
+  fs.writeFileSync(npmCli, '// fake npm cli\n')
+
+  const resolved = resolveNpmInvocation({ npmBin: npmCli, execPath: nodeBin, platform: 'test', env: {}, home: root })
+  assert.equal(resolved.ok, true)
+  assert.equal(resolved.command, nodeBin)
+  assert.deepEqual(resolved.argsPrefix, [npmCli])
+  assert.equal(resolved.source, 'env:FANG_NPM_BIN')
+  assert.equal(resolved.kind, 'node-cli')
+
+  const missing = resolveNpmInvocation({ npmBin: path.join(root, 'missing.js'), platform: 'test', env: {}, home: root })
+  assert.equal(missing.ok, false)
+  assert.equal(missing.error, 'npm-not-found')
+})
+
+test('resolveNpmInvocation: sees Node-bundled npm when the host PATH has no npm', () => {
+  const root = tmp('fang-npm-node-')
+  const binDir = path.join(root, 'bin')
+  const nodeBin = path.join(binDir, 'node')
+  const npmCli = path.join(root, 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')
+  fs.mkdirSync(binDir, { recursive: true })
+  fs.mkdirSync(path.dirname(npmCli), { recursive: true })
+  fs.writeFileSync(nodeBin, '// fake node\n')
+  fs.writeFileSync(npmCli, '// fake npm cli\n')
+
+  const resolved = resolveNpmInvocation({
+    execPath: nodeBin, platform: 'test', env: { PATH: '/usr/bin:/bin' }, home: root,
+  })
+  assert.equal(resolved.ok, true)
+  assert.equal(resolved.source, 'node-bundled')
+  assert.equal(resolved.command, nodeBin)
+  assert.deepEqual(resolved.argsPrefix, [npmCli])
+})
+
+test('resolveNpmInvocation: falls back to the Doubao sandbox runtime, then PATH', () => {
+  const root = tmp('fang-npm-sandbox-')
+  const base = path.join(root, 'Library', 'Application Support', 'Doubao', 'sandbox_runtime', 'bases', 'base-1')
+  const nodeBin = path.join(base, 'bin', 'node')
+  const npmCli = path.join(base, 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')
+  fs.mkdirSync(path.dirname(nodeBin), { recursive: true })
+  fs.mkdirSync(path.dirname(npmCli), { recursive: true })
+  fs.writeFileSync(nodeBin, '// sandbox node\n')
+  fs.writeFileSync(npmCli, '// sandbox npm\n')
+
+  const bySandbox = resolveNpmInvocation({ execPath: path.join(root, 'no-node'), platform: 'darwin', env: {}, home: root })
+  assert.equal(bySandbox.ok, true)
+  assert.equal(bySandbox.source, 'doubao-sandbox')
+  assert.equal(bySandbox.command, nodeBin)
+  assert.deepEqual(bySandbox.argsPrefix, [npmCli])
+
+  const winRoot = tmp('fang-npm-sandbox-win-')
+  const winBase = path.join(winRoot, 'Doubao', 'sandbox_runtime', 'bases', 'base-win')
+  const winNode = path.join(winBase, 'node', 'node.exe')
+  const winNpm = path.join(winBase, 'node', 'node_modules', 'npm', 'bin', 'npm-cli.js')
+  fs.mkdirSync(path.dirname(winNode), { recursive: true })
+  fs.mkdirSync(path.dirname(winNpm), { recursive: true })
+  fs.writeFileSync(winNode, '// win sandbox node\n')
+  fs.writeFileSync(winNpm, '// win sandbox npm\n')
+  const byWinSandbox = resolveNpmInvocation({
+    execPath: path.join(winRoot, 'no-node'), platform: 'win32', env: { LOCALAPPDATA: winRoot }, home: winRoot,
+  })
+  assert.equal(byWinSandbox.ok, true)
+  assert.equal(byWinSandbox.source, 'doubao-sandbox')
+  assert.equal(byWinSandbox.command, winNode)
+  assert.deepEqual(byWinSandbox.argsPrefix, [winNpm])
+
+  const pathRoot = tmp('fang-npm-path-')
+  const binDir = path.join(pathRoot, 'bin')
+  const npmBin = path.join(binDir, 'npm')
+  fs.mkdirSync(binDir, { recursive: true })
+  fs.writeFileSync(npmBin, '#!/bin/sh\n')
+  const byPath = resolveNpmInvocation({
+    execPath: path.join(pathRoot, 'no-node'), platform: 'linux', env: { PATH: binDir }, home: pathRoot,
+  })
+  assert.equal(byPath.ok, true)
+  assert.equal(byPath.source, 'path')
+  assert.equal(byPath.command, npmBin)
+})
+
+test('resolveNpmInvocation: no npm anywhere returns a structured search trail', () => {
+  const root = tmp('fang-npm-empty-')
+  const resolved = resolveNpmInvocation({
+    execPath: path.join(root, 'missing', 'node'), platform: 'test', env: {}, home: root,
+  })
+  assert.equal(resolved.ok, false)
+  assert.equal(resolved.error, 'npm-not-found')
+  assert.ok(resolved.searched.length > 0)
+  assert.match(resolved.detail, /npm not found/)
 })
 
 test('acceleratedCoreInfo: same truth as the resolver, plus install metadata', () => {

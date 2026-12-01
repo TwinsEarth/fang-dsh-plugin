@@ -14,6 +14,7 @@
 
 | 版本 | 主题 | 发布记录 | 审计 |
 |---|---|---|---|
+| v3.11.2 | 根治 macOS 加速核安装：跨平台 npm 解析 + npmjs registry 隔离；隐藏瓮城 Header 副标题 | [RELEASE-v3.11.2](RELEASE-v3.11.2.md) | [AUDIT-v3.11.2](AUDIT-v3.11.2.md) |
 | v3.11.1 | 分身 Core 加速核一键安装修复；瓮城 Header 第二行安装统计「在线 / 7日 / 历史」 | [RELEASE-v3.11.1](RELEASE-v3.11.1.md) | [AUDIT-v3.11.1](AUDIT-v3.11.1.md) |
 | v3.10.10 | 分身卡片显示真实会话日志体积（MB）；修正 `FANG_VERSION` 与包版本不一致 | [RELEASE-v3.10.10](RELEASE-v3.10.10.md) | [AUDIT-v3.10.10](AUDIT-v3.10.10.md) |
 | v3.10.8 | 修复 macOS 构建 tarball 的 AppleDouble 污染：构建设置 `COPYFILE_DISABLE=1`，发布门禁改用原始 tar 头解析；3.10.6 / 3.10.7 弃用 | [RELEASE-v3.10.8](RELEASE-v3.10.8.md) | [AUDIT-v3.10.8](AUDIT-v3.10.8.md) |

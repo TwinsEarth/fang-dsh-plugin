@@ -61,6 +61,9 @@ const main = async () => {
         `安装体积 ${mb(result.sizeBytes)} 超过上限 ${mb(result.limitBytes)}（${path.join(fangHome, 'accel', 'cli')}）。`,
       )
       console.error('已保留文件但未登记安装；确认后请加 --confirm-oversize 重新执行。')
+    } else if (result.error === 'npm-not-found') {
+      console.error('找不到可用的 npm；请安装 Node/npm，或设置 FANG_NPM_BIN 指向 npm。')
+      console.error(JSON.stringify({ ok: false, error: result.error, detail: result.detail ?? null, searched: result.searched ?? [] }))
     } else {
       console.error(JSON.stringify({ ok: false, error: result.error, detail: result.detail ?? null }))
     }
@@ -73,6 +76,7 @@ const main = async () => {
     reused: result.reused === true,
     sizeBytes: result.sizeBytes ?? null,
     limitBytes: result.limitBytes ?? ACCEL_INSTALL_LIMIT_BYTES,
+    npm: result.npm ?? null,
   }, null, 2))
   return 0
 }

@@ -1,3 +1,32 @@
+## v3.11.2（2026-12-01）
+**主题：根治 macOS 加速核安装：npm 解析与 registry 隔离**
+
+### 修复
+- `src/lib/accelerated-install.mjs`：不再直接 `spawn('npm')`。新增 `resolveNpmInvocation()`，按「显式 `FANG_NPM_BIN` → Node 自带 npm → Doubao 沙箱 runtime → 常见安装路径 → PATH」解析可执行 npm；命中 `npm-cli.js` 时用 `process.execPath` + `[npm-cli.js, ...args]` 启动，解决 macOS GUI 宿主 PATH 无 npm 导致的 `spawn npm ENOENT`。
+- 加速核安装子进程固定追加 `--registry=https://registry.npmjs.org/`、`--@twinsearth:registry=https://registry.npmjs.org/`、`--replace-registry-host=never`，并注入同口径 `npm_config_registry` / `npm_config_replace_registry_host`；只作用于本次安装，不修改用户全局/项目 npm 配置。用户级 `@twinsearth` 指向 GitHub Packages、默认 registry 为 npmmirror 时不再中途 404 或改写 tarball。
+- 解析失败返回结构化 `npm-not-found` + `searched` 轨迹；`state.json` 新增 `registry` / `npmSource`，`tools/release/accelerated-install.mjs` 输出 npm 来源；`client.js` 对 `npm-not-found` 显示可操作提示，不再显示裸 `spawn npm ENOENT`。
+- `client.js`：瓮城 Header 左上角副标题「母体 × 分身 · 三区控制台」增加 `hidden:true`，保留文案节点便于回溯；`test/client-fork-core-dom.test.mjs` 断言 `hidden`、`getAttribute('hidden')`、`getComputedStyle(...).display==='none'`，并保留右侧统计空间。
+
+### 门禁（发布前必填，来自 dist/preflight.json）
+- tests: pass=1682 fail=0 skip=3（dist/preflight.json，597.7s）
+- e2e: 126/126（93.9s）
+- routes: 130（allowlist findings=0） / plugins: 16
+- preflight: GREEN
+
+### 验证
+- 定向：`accelerated-install` / `accelerated-install-budget` / `forker-accelerated-discovery` / `fork-core-install-route` / `fork-core-settings` / `client-fork-core-dom` / `kernel` / `plugins-shape` / `role-extensions` 共 74/74 pass；`node --check` 通过。
+- macOS 真机（MacMini，2026-12-01）：从发布 tarball 解包后，在 `PATH=/usr/bin:/bin:/usr/sbin:/sbin` 下解析到 Doubao 沙箱 Node 22.23.2 + npm 10.9.8；`npm view @twinsearth/dsh@3.5.0 dist.tarball` 返回 `https://registry.npmjs.org/@twinsearth/dsh/-/dsh-3.5.0.tgz`；模拟 DSH 可执行文件时回退 `doubao-sandbox`，安装调用参数含三项 registry 隔离，fake install 写入 `npmSource:'doubao-sandbox'`。
+- macOS 现有环境未改 DSH profile、未热加载、未重启宿主；`~/.dsh/fang/accel` 仍为 3.5.0，profile 仍为 3.11.1，等待用户明确部署指令。
+
+### 边界（本版明确不做的事）
+- 不修改用户全局/项目 npm 配置，不替换用户 npm，不绕过登录、验证码、付费墙或权限校验。
+- 不改 DSH profile、不热加载宿主；不扩大到其他仓库或非 Fang 项目。
+- 不改变加速核 3.5.0 的包内容、体积门禁（1 GiB）与 fail-closed 语义；解析不到 npm 时显式失败，不静默回退 stock。
+
+### 回滚锚点
+- 升级前快照/上一代目录：active-v3.11.2-pre（母体）；merged-v3.11.2-pre（原身）；plugin-snapshot-<ts>（插件层）
+- 上一稳定发布：v3.11.1（npm / GitHub tag / Release 均保留）
+
 ## v3.11.1（2026-12-01，发布）
 **主题：分身 Core 加速核一键安装修复 + 瓮城面板安装统计第二行（在线/7日/历史）**
 

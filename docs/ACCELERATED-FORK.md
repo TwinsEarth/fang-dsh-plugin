@@ -17,7 +17,7 @@
 
 | 文件 | 作用 |
 |---|---|
-| `src/lib/accelerated-install.mjs` | 安装/发现加速核：`<FANG_HOME>/accel/cli` + `state.json`；只接受 `lib/bin.js`（Windows `.cmd` shim 不能 spawn）；解析链 config → `FANG_ACCEL_CLI` → state → 标准位置；缺失即 `accelerated-cli-missing` |
+| `src/lib/accelerated-install.mjs` | 安装/发现加速核：`<FANG_HOME>/accel/cli` + `state.json`；只接受 `lib/bin.js`（Windows `.cmd` shim 不能 spawn）；解析链 config → `FANG_ACCEL_CLI` → state → 标准位置；缺失即 `accelerated-cli-missing`。安装侧自带跨平台 npm 解析与公共 registry 隔离（见 §3.1） |
 | `src/lib/accelerated-fork.mjs` | 极简分身 profile（**无源时**：`@twinsearth/dsh-base` + `@twinsearth/dsh-web-app` + `@local/dsh-fang`）+ **D2 混合模式**（有 `sourceProfileDir` 时）：官方 bundle 映射、第三方插件包复制、`@deepseek-ai/*` → `@twinsearth/*` **alias 桩包**、模型 overlay（`@deepseek-ai/dsh-` → `@twinsearth/dsh-`），并把 `mapped/unsupportedBundles/copiedPlugins/alias` 写入 `task.acceleratedSync` |
 | `src/lib/fork-core-settings.mjs` | `<dataDir>/fork-core.json`（`mode` / `sessionMode`），原子写、损坏降级 stock+new |
 | `src/plugins/forker.mjs` | 加速分支 provision；`spawn` 按 coreMode 解析 CLI，缺失即失败；跳过 fork-seed / 官方 node_modules 镜像 / 官方 headless overlay；`publicFork.coreMode` |
@@ -37,6 +37,26 @@ node tools/release/accelerated-install.mjs --fang-home <FANG_HOME> --confirm-ove
 - ≤ 1 GiB：正常安装/复用；
 - > 1 GiB：**必须二次确认**——交互式终端会弹确认提示；无 TTY（CI/自动化）默认失败（`accelerated-install-too-large`），需显式 `--confirm-oversize` / `--yes`；
 - 未确认时不写 `state.json`（视为未安装），已下载文件保留待人工处理。
+
+### 3.1 npm 解析与 registry 隔离（v3.11.2）
+
+macOS GUI 宿主的 PATH 里没有 npm 时，旧实现直接 `spawn('npm')`，报 `spawn npm ENOENT`。v3.11.2 改为先解析可执行的 npm，再安装：
+
+1. 显式 `FANG_NPM_BIN` / `npmBin`（绝对路径为硬覆盖；裸名称只作为 PATH 提示）；
+2. 当前 Node 自带 npm（`process.execPath` 同级的 `node_modules/npm/bin/npm-cli.js`，或 `../lib/node_modules/...`）；
+3. Doubao 沙箱 runtime 的 `bases/*/bin/node` + `lib/node_modules/npm/bin/npm-cli.js`；
+4. 常见 Homebrew / 系统 / Node 安装路径；
+5. 最后才是宿主 PATH。
+
+找到 `npm-cli.js` 时用 `process.execPath` + `[npm-cli.js, ...args]` 启动，不依赖 PATH，也不依赖 Windows `.cmd` shim。安装子进程固定追加：
+
+```text
+--registry=https://registry.npmjs.org/
+--@twinsearth:registry=https://registry.npmjs.org/
+--replace-registry-host=never
+```
+
+这些只作用于本次安装，不修改用户全局/项目 npm 配置；用户级 `@twinsearth:registry=https://npm.pkg.github.com` 与默认 npmmirror 不会再把 tarball 改写或 404。解析失败返回结构化 `npm-not-found` 与 `searched` 轨迹，面板给出可操作提示，不再显示裸 `spawn npm ENOENT`。
 
 ## 4. 验证
 

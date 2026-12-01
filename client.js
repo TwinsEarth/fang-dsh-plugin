@@ -4187,6 +4187,11 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
           })
           return
         }
+        if (res.body?.error === 'npm-not-found') {
+          app.render(true)
+          app.notify('bad', '找不到可用的 npm', '已尝试 Node 自带 npm、Doubao 沙箱运行时、常见安装路径与 PATH。请确认 Node/npm 可用，或设置 FANG_NPM_BIN 后重试。')
+          return
+        }
         app.render(true)
         app.notify('bad', '加速核安装失败', String(res.body?.detail || res.body?.error || `http-${res.status}`))
       }

@@ -125,6 +125,7 @@ test('routes and UI are wired (source guards)', () => {
   assert.match(client, /安装并修复/)
   assert.match(client, /confirmInstall: true/)
   assert.match(client, /重新打开分身 Web 生效/)
+  assert.match(client, /npm-not-found/)
   assert.match(client, /dataBtnId: 'M-09'/)
   assert.match(client, /'data-core': 'accelerated'/)
   const forkerSource = fs.readFileSync(path.join(REPO, 'src', 'plugins', 'forker.mjs'), 'utf8')
