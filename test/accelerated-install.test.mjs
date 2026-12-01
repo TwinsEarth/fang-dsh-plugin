@@ -271,17 +271,26 @@ test('resolveNpmInvocation: falls back to the Doubao sandbox runtime, then PATH'
   assert.equal(byWinSandbox.command, winNode)
   assert.deepEqual(byWinSandbox.argsPrefix, [winNpm])
 
-  const pathRoot = tmp('fang-npm-path-')
-  const binDir = path.join(pathRoot, 'bin')
-  const npmBin = path.join(binDir, 'npm')
-  fs.mkdirSync(binDir, { recursive: true })
-  fs.writeFileSync(npmBin, '#!/bin/sh\n')
-  const byPath = resolveNpmInvocation({
-    execPath: path.join(pathRoot, 'no-node'), platform: 'linux', env: { PATH: binDir }, home: pathRoot,
-  })
-  assert.equal(byPath.ok, true)
-  assert.equal(byPath.source, 'path')
-  assert.equal(byPath.command, npmBin)
+  const pathRoot = fs.mkdtempSync(path.join(process.cwd(), 'fang-npm-path-'))
+  try {
+    const binDir = path.join(pathRoot, 'bin')
+    const npmBin = path.join(binDir, 'npm')
+    fs.mkdirSync(binDir, { recursive: true })
+    fs.writeFileSync(npmBin, '#!/bin/sh\n')
+    const byPath = resolveNpmInvocation({
+      execPath: path.join(pathRoot, 'no-node'),
+      platform: 'linux',
+      // A Windows absolute PATH contains a drive-letter colon; POSIX parsing would split it.
+      // Use a relative PATH so the Linux fallback case is platform-independent.
+      env: { PATH: path.relative(process.cwd(), binDir) },
+      home: pathRoot,
+    })
+    assert.equal(byPath.ok, true)
+    assert.equal(byPath.source, 'path')
+    assert.equal(byPath.command, npmBin)
+  } finally {
+    fs.rmSync(pathRoot, { recursive: true, force: true })
+  }
 })
 
 test('resolveNpmInvocation: no npm anywhere returns a structured search trail', () => {
