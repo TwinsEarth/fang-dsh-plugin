@@ -8,7 +8,7 @@
 //
 // Composition is intentionally tiny and asserted by tests:
 //   @twinsearth/dsh-base → @twinsearth/dsh-web-app → @local/dsh-fang
-// plus per-entry junctions for the fang bundle and its two child plugins, and a
+// plus per-entry junctions for the fang bundle and its child plugin, and a
 // scope-rewritten model overlay for the fork's own DSH_HOME.
 import fs from 'node:fs'
 import path from 'node:path'
@@ -27,7 +27,6 @@ function isFangBundle(bundle) {
 export const ACCEL_BUNDLES_WITH_FANG = Object.freeze([...ACCEL_BUNDLES, FANG_BUNDLE])
 export const FANG_CHILD_PACKAGES = Object.freeze([
   '@twinsearth/dsh-fang-web-entry',
-  '@twinsearth/dsh-fang-queue-journal',
 ])
 export const OVERLAY_MARKER = '# dsh-Fang accelerated-fork model overlay (generated; do not edit by hand)'
 export const OVERLAY_FILE = 'cordis.patch.yml'
@@ -186,6 +185,96 @@ function accelExportFile(accelNodeModules, spec) {
   return fs.existsSync(file) ? file : null
 }
 
+/** True when two filesystem paths point at the same location (case-insensitive on Windows). */
+export function samePath(a, b) {
+  const left = path.resolve(String(a ?? ''))
+  const right = path.resolve(String(b ?? ''))
+  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right
+}
+
+/** Remove a directory symlink/junction without ever following it into its target. */
+function removeDirectoryLink(linkPath) {
+  try { fs.unlinkSync(linkPath); return true } catch (error) {
+    // Windows junctions are sometimes rejected by unlink; rmdir removes the link only.
+    if (process.platform === 'win32') {
+      try { fs.rmdirSync(linkPath); return true } catch { /* report below */ }
+    }
+    return false
+  }
+}
+
+function isAliasStubDir(dir) {
+  const pkg = readJsonFile(path.join(dir, 'package.json'))
+  return pkg?.version === ALIAS_STUB_VERSION
+}
+
+/** Recreate the real entries of a replaced scope link, but never the alias stubs. */
+function restoreRealEntries(sourceDir, targetDir) {
+  let entries = []
+  try { entries = fs.readdirSync(sourceDir, { withFileTypes: true }) } catch { return }
+  fs.mkdirSync(targetDir, { recursive: true })
+  for (const entry of entries) {
+    if (entry.name === 'node_modules') continue
+    const src = path.join(sourceDir, entry.name)
+    const dst = path.join(targetDir, entry.name)
+    if (fs.existsSync(dst)) continue
+    let stat = null
+    try { stat = fs.statSync(src) } catch { continue }
+    if (stat.isDirectory()) {
+      if (isAliasStubDir(src)) continue
+      // A scope directory must be materialised one package at a time: linking the
+      // whole `@deepseek-ai` scope would put the mother profile back on the path.
+      if (entry.name.startsWith('@')) {
+        restoreRealEntries(src, dst)
+        continue
+      }
+      const linked = makeEntryJunction(src, dst)
+      if (linked.ok !== true) copyPackageDir(src, dst)
+    } else if (stat.isFile()) {
+      fs.mkdirSync(path.dirname(dst), { recursive: true })
+      fs.copyFileSync(src, dst)
+    }
+  }
+}
+
+/**
+ * v3.11.3: make sure a directory that receives fork writes is a real directory.
+ *
+ * The accelerated fork used to write alias stubs directly through a
+ * `node_modules/@deepseek-ai` symlink/junction, which mutated the *mother*
+ * profile and left stock DSH loading `0.0.0-fang-alias` packages on its next
+ * start. A link is now broken first; with `preserveEntries`, the real packages
+ * that lived behind the link are re-linked inside the new real directory.
+ * @returns {{ok:boolean, reason?:string, path?:string, brokenLink?:boolean}}
+ */
+export function ensureRealDirectory(dirPath, { preserveEntries = false } = {}) {
+  const raw = String(dirPath ?? '').trim()
+  if (!raw) return { ok: false, reason: 'empty-path' }
+  const target = path.resolve(raw)
+  try { fs.mkdirSync(path.dirname(target), { recursive: true }) } catch { /* parent may be a link; lstat below reports */ }
+  let stat = null
+  try { stat = fs.lstatSync(target, { throwIfNoEntry: false }) } catch { stat = null }
+  if (stat && stat.isSymbolicLink()) {
+    let linkTarget = ''
+    try { linkTarget = path.resolve(path.dirname(target), fs.readlinkSync(target)) } catch { linkTarget = '' }
+    if (!removeDirectoryLink(target)) return { ok: false, reason: 'unlink-failed', path: target }
+    fs.mkdirSync(target, { recursive: true })
+    if (preserveEntries && linkTarget) restoreRealEntries(linkTarget, target)
+    return { ok: true, path: target, brokenLink: true }
+  }
+  if (stat && !stat.isDirectory()) return { ok: false, reason: 'not-a-directory', path: target }
+  if (!stat) fs.mkdirSync(target, { recursive: true })
+  return { ok: true, path: target, brokenLink: false }
+}
+
+/** Does an accelerated ESM entry expose a real `default` export? */
+export function hasDefaultExport(file) {
+  try {
+    const text = fs.readFileSync(file, 'utf8')
+    return /\bexport\s+default\b/.test(text) || /\bmodule\.exports\s*=/.test(text)
+  } catch { return false }
+}
+
 /**
  * Write `@deepseek-ai/*` alias stub packages that re-export the accelerated modules.
  * @returns {{resolved:object[], unsupported:object[], stubCount:number}}
@@ -208,20 +297,32 @@ export function writeAliasStubs({ profileNodeModules = '', accelNodeModules = ''
     byPackage.get(name).push({ spec, sub, accelFile })
   }
   let stubCount = 0
+  const scopeDir = path.join(profileNodeModules, '@deepseek-ai')
+  const ensuredScope = ensureRealDirectory(scopeDir, { preserveEntries: true })
+  if (ensuredScope.ok !== true) {
+    return { resolved, unsupported, stubCount, error: 'alias-scope-not-real', detail: ensuredScope.reason }
+  }
   for (const [name, entries] of byPackage) {
-    const stubDir = path.join(profileNodeModules, '@deepseek-ai', name)
-    fs.mkdirSync(stubDir, { recursive: true })
+    const stubDir = path.join(scopeDir, name)
+    const ensuredStub = ensureRealDirectory(stubDir)
+    if (ensuredStub.ok !== true) {
+      unsupported.push({ spec: `${DEEPSEEK_SCOPE}${name}`, reason: 'alias-stub-not-real', detail: ensuredStub.reason })
+      continue
+    }
     const exportsMap = {}
     for (const entry of entries) {
       const rel = entry.sub ? `${entry.sub.replace(/[\\/]/g, '_')}.js` : 'index.js'
       const file = path.join(stubDir, rel)
       const target = pathToFileURL(entry.accelFile).href
       fs.mkdirSync(path.dirname(file), { recursive: true })
+      // v3.11.3: a namespace object is not a plugin. When the accelerated entry has a
+      // real default export, `export { default } from ...` keeps Cordis' plugin shape.
       writeFileAtomic(file,
         `// fang alias stub: ${entry.spec} -> ${ACCEL_SCOPE}${name}${entry.sub ? `/${entry.sub}` : ''}\n` +
-        `export * from ${JSON.stringify(target)}\n` +
-        `import * as NS from ${JSON.stringify(target)}\n` +
-        `export default NS\n`)
+        (hasDefaultExport(entry.accelFile)
+          ? `export { default } from ${JSON.stringify(target)}\n`
+          : `import * as NS from ${JSON.stringify(target)}\n` + `export default NS\n`) +
+        `export * from ${JSON.stringify(target)}\n`)
       exportsMap[entry.sub ? `./${entry.sub}` : '.'] = `./${rel}`
       stubCount += 1
       resolved.push({ spec: entry.spec, accel: `${ACCEL_SCOPE}${name}${entry.sub ? `/${entry.sub}` : ''}` })
@@ -704,6 +805,8 @@ export function writeAcceleratedForkProfile(options = {}) {
   }
 
   const moduleDir = path.join(profileDir, 'node_modules')
+  const ensuredModules = ensureRealDirectory(moduleDir)
+  if (ensuredModules.ok !== true) return { ok: false, error: 'profile-node-modules-not-real', detail: ensuredModules.reason }
   fs.mkdirSync(path.join(moduleDir, '@local'), { recursive: true })
   fs.mkdirSync(path.join(moduleDir, '@twinsearth'), { recursive: true })
   let alias = null

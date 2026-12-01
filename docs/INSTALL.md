@@ -69,7 +69,44 @@ node tools/release/deploy-profile.mjs --source dist/npm/package --profile C:\Use
 3. 抽查 `D:\ToFuture\FangData\mirror\<profile>\tasks.json`、`forks\`、`sessions\` 是否落在规范根。
 4. 若启动失败：先保留现场，不要删除 `.dsh`、AppData 或 updater；按 `docs/CRASH-SAFETY.md` 的 Safe Mode 流程处理。
 
-## 6. 回滚
+## 6. macOS 元数据残留（`._*`）
+
+从 macOS 目录复制到 Windows 的插件目录，可能留下 AppleDouble 文件（`._*`）或 `.DS_Store`。DSH 会扫描 `locale/*.json`，`locale/._en.json` 会让插件元信息整体报错。
+
+> **版本提示**：3.10.6 / 3.10.7 的 npm tarball 实际含 212 个 AppleDouble（424 entries），安装后就会触发该错误；3.10.8 起构建已设置 `COPYFILE_DISABLE=1`，tarball 为 212 entries / 0 sidecars。请优先升级 3.10.8；下面的 `fangctl appledouble` 用于清理旧 profile 的存量残留。
+
+只读检查（不修改任何文件）：
+
+```powershell
+node tools/fangctl.mjs appledouble --profile desktop
+```
+
+修复（按相对路径移入隔离区，可回滚）：
+
+```powershell
+node tools/fangctl.mjs appledouble --profile desktop --fix
+```
+
+隔离目录为 `<dataDir>\archive\appledouble\<timestamp>\`；确认无误后可自行清理。`fangctl doctor` 也会显示这一项。
+
+### 6.1 加速核替身包与 subagent 自检（v3.11.3）
+
+升级后可用只读 doctor 检查 profile 是否残留 `0.0.0-fang-alias` 替身包，以及 `dsh-tool-subagent` 与核心 dsh 是否代际不兼容：
+
+```powershell
+# 源码树
+node tools/fangctl.mjs doctor --profile desktop
+
+# 已安装包
+node node_modules/@twinsearth/fang-dsh-plugin/tools/fangctl.mjs doctor --profile desktop
+```
+
+关注两项：
+
+- `alias-stubs`：PASS 表示没有替身包残留；FAIL 会列出包名。v3.11.3 起 `syncForkCoreMode(stock)` 会自动清理，无需手工删目录。
+- `subagent-compat`：`dsh-tool-subagent@0.2.1-rc.5` 与 dsh `0.2.2-rc.5` 不兼容时，doctor 会给出建议命令；doctor 不会自动修改 profile。
+
+## 7. 回滚
 
 - 迁移只复制，旧源目录仍在；迁移前数据未删除。
 - 插件部署工具会保留上一版备份；按部署输出中的备份路径回滚。

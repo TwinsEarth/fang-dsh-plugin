@@ -5,8 +5,9 @@
 存在。不是源码级契约：
 
 ```text
-test/client-inbox-dom.test.mjs      7 tests
-package.json                        devDependencies.jsdom
+test/client-inbox-dom.test.mjs      7 tests（收件箱/决策中心）
+test/client-top-notice-dom.test.mjs  2 tests（置顶单槽/3 秒归档/右下角收起入口）
+package.json                         devDependencies.jsdom
 ```
 
 ## 运行
@@ -33,6 +34,8 @@ npm run test:dom
 | `batch archive sends selected ids and confirms once` | 批量归档确认 |
 | `right-panel decision mini groups red first, folds green/gray, refetches after 409` | 右侧决策中心区域（红置顶、绿灰折叠、409 后重新拉取） |
 | `HTTP 409 shows error and does not fake success` | 409「已被处理」，不乐观删除 |
+| `single latest, 3s archive, supervision one-line and bottom-right pill` | 顶部只保留一条最新通知；3 秒后消失并进入收件箱；分身看护单行；右下角「日志」旁出现/隐藏「分身看护」入口；手动展开不被再次自动收起 |
+| `source contains 3s single-slot and compact supervision wiring` | 3 秒常量、单槽渲染函数、单行 CSS、右下角 pill 与折叠方法均存在 |
 
 ## 实现方式
 

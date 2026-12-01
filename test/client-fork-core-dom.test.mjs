@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 dsh-Fang contributors — see LICENSE-CORE.
 // 真机回归（v3.5.2）：面板「分身Core核心加速引擎」按钮在 accelerated.installed=true 时
-// 必须真正发出 POST /fang/api/fork-core 并更新按钮状态；点击无效/只弹警告是服务端把
-// 加速核判成未安装时的表现。
+// 必须真正发出 POST /fang/api/fork-core 并更新按钮状态；未安装时必须先弹确认，
+// 用户确认后才允许在同一次切档请求里安装加速核并修复。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -23,7 +23,10 @@ const jsonResponse = (body, status = 200) => ({
   async json() { return body },
 })
 
-function makeHarness({ tasks = [] } = {}) {
+function makeHarness({
+  tasks = [],
+  installStats = { ok: true, online: 3, sevenDay: 5, history: 9, updatedAt: '2026-12-01T00:00:00.000Z', lease: { enabled: true, identity: { source: 'token', degraded: false } } },
+} = {}) {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/', runScripts: 'dangerously', pretendToBeVisual: true })
   const { window } = dom
   window.TextDecoder = TextDecoder
@@ -44,6 +47,7 @@ function makeHarness({ tasks = [] } = {}) {
     let body = null
     try { body = init.body ? JSON.parse(init.body) : null } catch { body = null }
     calls.push({ url: u, method, body })
+    if (u.includes('/fang/api/install-stats')) return jsonResponse(installStats)
     if (u.includes('/fang/api/fork-core') && method === 'POST') {
       return jsonResponse({ ...baseView, mode: body?.mode ?? 'stock', effectiveMode: body?.mode ?? 'stock', changed: true, updatedAt: new Date().toISOString(), updatedBy: 'panel' })
     }
@@ -115,27 +119,86 @@ test('fork-core button: installed accelerated core → click sends POST and flip
   harness.window.close()
 })
 
-test('fork-core button: no accel install → click is fail-closed (no POST, no silent switch)', async () => {
+test('fork-core button: no accel install → warn, confirm, then install and switch', async () => {
   const harness = makeHarness()
-  // 覆盖 GET 响应：accelerated.installed=false
+  const missing = {
+    ok: true, mode: 'stock', sessionMode: 'new', effectiveMode: 'stock', blocked: null,
+    accelerated: { installed: false, version: null, cliPath: null, source: null, error: 'accelerated-cli-missing', searched: [], installedAt: null, sizeBytes: 0, limitBytes: 1073741824, requiresConfirmation: false, root: 'D:\\ToFuture\\FangData\\accel' },
+    forks: { stock: 0, accelerated: 0 }, essence: 'stock', updatedAt: null, updatedBy: null,
+  }
+  const installed = {
+    ...missing, mode: 'accelerated', effectiveMode: 'accelerated', blocked: null,
+    accelerated: { ...missing.accelerated, installed: true, version: '3.5.0', cliPath: 'D:\\ToFuture\\FangData\\accel\\cli\\node_modules\\@twinsearth\\dsh\\lib\\bin.js', source: 'layout', error: null },
+  }
   const original = harness.window.fetch
   harness.window.fetch = async (url, init = {}) => {
     const method = String(init.method ?? 'GET').toUpperCase()
+    let body = null
+    try { body = init.body ? JSON.parse(init.body) : null } catch { body = null }
     if (String(url).includes('/fang/api/fork-core') && method === 'GET') {
       harness.calls.push({ url: String(url), method, body: null })
-      return jsonResponse({ ok: true, mode: 'stock', sessionMode: 'new', effectiveMode: 'stock', blocked: null, accelerated: { installed: false, version: null, cliPath: null, source: null, error: 'accelerated-cli-missing', searched: [], installedAt: null, sizeBytes: 0, limitBytes: 1, requiresConfirmation: false, root: null }, forks: { stock: 0, accelerated: 0 }, essence: 'stock', updatedAt: null, updatedBy: null })
+      return jsonResponse(missing)
+    }
+    if (String(url).includes('/fang/api/fork-core') && method === 'POST') {
+      harness.calls.push({ url: String(url), method, body })
+      if (body?.install === true) return jsonResponse(installed)
+      return jsonResponse(missing, 409)
     }
     return original(url, init)
   }
   mountConsole(harness)
   const doc = harness.window.document
-  const button = await waitFor(() => doc.querySelector('[data-fk="fork-core"]'))
+  await waitFor(() => doc.querySelector('[data-fk="fork-core"]'))
   await waitFor(() => harness.calls.some((call) => call.url.includes('/fang/api/fork-core') && call.method === 'GET'))
   await waitFor(() => /加速核未安装/.test(doc.querySelector('[data-fk="fork-core"]')?.title ?? ''), { timeout: 5000 })
-  button.click()
-  await new Promise((resolve) => setTimeout(resolve, 120))
-  assert.equal(harness.calls.some((call) => call.url.includes('/fang/api/fork-core') && call.method === 'POST'), false, 'must not POST when the accel core is not installed')
-  assert.match(doc.querySelector('[data-fk="fork-core"]')?.textContent ?? '', /官方/, 'mode must stay stock')
+  doc.querySelector('[data-fk="fork-core"]').click()
+  const modal = await waitFor(() => doc.querySelector('[data-confirm]'))
+  assert.match(modal.textContent, /安装加速核（accelerated-cli）/i, 'confirm dialog must name the accelerated CLI')
+  assert.match(modal.textContent, /安装并修复/, 'confirm dialog must offer the repair action')
+  assert.equal(harness.calls.some((call) => call.url.includes('/fang/api/fork-core') && call.method === 'POST'), false, 'must not install before explicit confirmation')
+  doc.querySelector('[data-fk="confirm-ok"]').click()
+  const post = await waitFor(() => harness.calls.find((call) => call.url.includes('/fang/api/fork-core') && call.method === 'POST'))
+  assert.equal(post.body?.mode, 'accelerated', 'install must request the accelerated core')
+  assert.equal(post.body?.install, true, 'install must be explicit')
+  assert.equal(post.body?.confirmInstall, true, 'install must carry the user confirmation')
+  await waitFor(() => /一键加速/.test(doc.querySelector('[data-fk="fork-core"]')?.textContent ?? ''))
+  harness.window.close()
+})
+
+test('fork-core button: stale installed view + 409 missing → offers install repair', async () => {
+  const harness = makeHarness()
+  const missing = {
+    ok: false, error: 'accelerated-cli-missing', unchanged: true, detail: '加速核未安装：设置未修改',
+    accelerated: { installed: false, version: null, cliPath: null, source: null, error: 'accelerated-cli-missing', searched: [], installedAt: null, sizeBytes: 0, limitBytes: 1073741824, requiresConfirmation: false, root: 'D:\\ToFuture\\FangData\\accel' },
+  }
+  const installed = {
+    ok: true, mode: 'accelerated', sessionMode: 'new', effectiveMode: 'accelerated', blocked: null,
+    accelerated: { installed: true, version: '3.5.0', cliPath: 'D:\\ToFuture\\FangData\\accel\\cli\\node_modules\\@twinsearth\\dsh\\lib\\bin.js', source: 'state', error: null, searched: [], installedAt: null, sizeBytes: 1, limitBytes: 1073741824, requiresConfirmation: false, root: 'D:\\ToFuture\\FangData\\accel' },
+    forks: { stock: 0, accelerated: 0 }, essence: 'stock', updatedAt: null, updatedBy: null,
+  }
+  const original = harness.window.fetch
+  harness.window.fetch = async (url, init = {}) => {
+    const method = String(init.method ?? 'GET').toUpperCase()
+    let body = null
+    try { body = init.body ? JSON.parse(init.body) : null } catch { body = null }
+    if (String(url).includes('/fang/api/fork-core') && method === 'POST') {
+      harness.calls.push({ url: String(url), method, body })
+      return body?.install === true ? jsonResponse(installed) : jsonResponse(missing, 409)
+    }
+    return original(url, init)
+  }
+  mountConsole(harness)
+  const doc = harness.window.document
+  await waitFor(() => /^当前：/.test(doc.querySelector('[data-fk="fork-core"]')?.title ?? ''), { timeout: 5000 })
+  doc.querySelector('[data-fk="fork-core"]').click()
+  const post = await waitFor(() => harness.calls.find((call) => call.url.includes('/fang/api/fork-core') && call.method === 'POST' && call.body?.install !== true))
+  assert.equal(post.body?.mode, 'accelerated')
+  const modal = await waitFor(() => doc.querySelector('[data-confirm]'))
+  assert.match(modal.textContent, /安装加速核（accelerated-cli）/i)
+  doc.querySelector('[data-fk="confirm-ok"]').click()
+  const install = await waitFor(() => harness.calls.find((call) => call.url.includes('/fang/api/fork-core') && call.method === 'POST' && call.body?.install === true))
+  assert.equal(install.body?.confirmInstall, true)
+  await waitFor(() => /一键加速/.test(doc.querySelector('[data-fk="fork-core"]')?.textContent ?? ''))
   harness.window.close()
 })
 
@@ -168,6 +231,84 @@ test('task card: 4-state status bar + 启动/一键修复 buttons render without
   assert.ok(card.querySelector('[data-fk="start:task_statusbar1"]'), '启动 action must render')
   assert.ok(card.querySelector('[data-fk="repair:task_statusbar1"]'), '一键修复 action must render')
   assert.match(card.textContent, /一键修复/)
+  assert.match(card.textContent, /体积\s+0\.00 MB/, 'volume must render as MB even when the conversation is empty')
+  assert.doesNotMatch(card.textContent, /体积\s+—/, 'volume must never fall back to a dash')
+  harness.window.close()
+})
+
+test('task card: volume renders a non-empty conversation in MB', async () => {
+  const task = {
+    taskId: 'task_volume1',
+    forkId: 'task_volume1',
+    title: '有体积分身',
+    status: 'failed',
+    phase: 'failed',
+    health: { adapter: 'n/a', error: '' },
+    adapter: { ok: false, version: '', protocol: 0, error: 'exited' },
+    port: 18001,
+    pid: null,
+    coreMode: 'stock',
+    createdAt: Date.now() - 60000,
+    updatedAt: Date.now(),
+    projectBytes: 2.5 * 1048576,
+    collaborators: [],
+    actions: {},
+  }
+  const harness = makeHarness({ tasks: [task] })
+  mountConsole(harness)
+  const doc = harness.window.document
+  const card = await waitFor(() => doc.querySelector('[data-task="task_volume1"]'))
+  assert.match(card.textContent, /体积\s+2\.50 MB/)
+  harness.window.close()
+})
+
+test('header: install stats second row renders online/7d/history and keeps the first capsule row intact', async () => {
+  const harness = makeHarness()
+  mountConsole(harness)
+  const doc = harness.window.document
+  const installRow = await waitFor(() => {
+    const row = doc.querySelector('.fh-install-stats')
+    return row?.getAttribute('data-state') === 'ready' ? row : null
+  })
+  const stack = doc.querySelector('.fh-stats-stack')
+  assert.ok(stack, 'header stats stack must exist')
+  assert.equal(stack.children.length, 2, 'exactly two rows: existing capsule row + install stats')
+  const first = stack.children[0]
+  assert.ok(first.classList.contains('fh-stats'), 'first row must stay the original .fh-stats capsule')
+  for (const label of ['母体', '元主', '分身', '就绪', '未握手']) {
+    assert.match(first.textContent, new RegExp(label), `first row must keep ${label}`)
+  }
+  assert.equal(installRow.getAttribute('data-state'), 'ready')
+  assert.match(installRow.textContent, /在线\s*3/)
+  assert.match(installRow.textContent, /7日\s*5/)
+  assert.match(installRow.textContent, /历史\s*9/)
+  assert.equal(doc.querySelectorAll('.fh-stats-stack').length, 1, 'no duplicate stack')
+  harness.window.close()
+})
+
+test('header: subtitle is hidden so it cannot claim width from install stats', async () => {
+  const harness = makeHarness()
+  mountConsole(harness)
+  const doc = harness.window.document
+  const sub = await waitFor(() => doc.querySelector('.fh-sub'))
+  assert.equal(sub.hidden, true, 'header subtitle must be hidden')
+  assert.equal(sub.getAttribute('hidden'), '', 'hidden attribute must be reflected in DOM')
+  assert.equal(harness.window.getComputedStyle(sub).display, 'none', 'hidden subtitle must not participate in layout')
+  assert.ok(doc.querySelector('.fh-stats-stack'), 'install stats stack must remain')
+  harness.window.close()
+})
+
+test('header: install stats unavailable renders em dashes instead of fake zeros', async () => {
+  const harness = makeHarness({ installStats: { ok: false, error: 'lease-unreachable' } })
+  mountConsole(harness)
+  const doc = harness.window.document
+  const installRow = await waitFor(() => doc.querySelector('.fh-install-stats'))
+  assert.equal(installRow.getAttribute('data-state'), 'unavailable')
+  const numbers = [...installRow.querySelectorAll('.istat b')].map((node) => node.textContent)
+  assert.deepEqual(numbers, ['—', '—', '—'])
+  assert.match(installRow.textContent, /在线/)
+  assert.match(installRow.textContent, /7日/)
+  assert.match(installRow.textContent, /历史/)
   harness.window.close()
 })
 

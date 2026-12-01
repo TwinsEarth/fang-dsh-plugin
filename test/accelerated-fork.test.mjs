@@ -33,7 +33,7 @@ function fakeFangRoot(name = '@local/dsh-fang') {
   const root = tmp('fang-accel-fangroot-')
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name, version: '0.0.0-test' }))
   fs.writeFileSync(path.join(root, 'client.js'), '// client\n')
-  for (const child of ['dsh-fang-web-entry', 'dsh-fang-queue-journal']) {
+  for (const child of ['dsh-fang-web-entry']) {
     const dir = path.join(root, 'node_modules', '@twinsearth', child)
     fs.mkdirSync(dir, { recursive: true })
     fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: `@twinsearth/${child}` }))
@@ -89,7 +89,7 @@ test('writeAcceleratedForkProfile: minimal profile + junctions + overlay', () =>
   const overlay = fs.readFileSync(path.join(homeDir, 'cordis.patch.yml'), 'utf8')
   assert.ok(overlay.includes(OVERLAY_MARKER))
   assert.match(overlay, /@twinsearth\/dsh-agent-default-model/)
-  assert.equal(written.junctions.length, 3)
+  assert.equal(written.junctions.length, 2)
   for (const junction of written.junctions) assert.equal(junction.ok, true, JSON.stringify(junction))
 })
 

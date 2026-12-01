@@ -165,6 +165,53 @@ test('classifyAliasSpec: the 8 known gaps carry an actionable disposition', () =
   assert.equal(classifyAliasSpec('@deepseek-ai/dsh-unknown-thing'), 'unknown')
 })
 
+test('writeAliasStubs: default-exported accelerated module uses export { default } (v3.11.3)', () => {
+  const root = path.join(temp('fang-accel-default-'), 'node_modules')
+  const dir = path.join(root, '@twinsearth', 'dsh-llm')
+  writeJson(path.join(dir, 'package.json'), { name: '@twinsearth/dsh-llm', version: '3.5.0', type: 'module', exports: { '.': './lib/index.js' } })
+  writeFile(path.join(dir, 'lib', 'index.js'), "export default { name: 'llm', apply () {} }\nexport const impl = 'llm'\n")
+  const profileNm = path.join(temp('fang-profile-default-'), 'node_modules')
+  const out = writeAliasStubs({ profileNodeModules: profileNm, accelNodeModules: root, specs: ['@deepseek-ai/dsh-llm'] })
+  assert.equal(out.stubCount, 1)
+  const text = fs.readFileSync(path.join(profileNm, '@deepseek-ai', 'dsh-llm', 'index.js'), 'utf8')
+  assert.match(text, /export \{ default \} from "file:\/\//)
+  assert.match(text, /export \* from "file:\/\//)
+  assert.doesNotMatch(text, /export default NS/)
+})
+
+test('writeAliasStubs: breaks a @deepseek-ai scope junction, never writes through to the mother (v3.11.3)', () => {
+  const motherScope = path.join(temp('fang-mother-'), 'node_modules', '@deepseek-ai')
+  writeJson(path.join(motherScope, 'cosmokit', 'package.json'), { name: 'cosmokit', version: '1.0.0' })
+  writeFile(path.join(motherScope, 'cosmokit', 'index.js'), 'export const mother = true\n')
+  const profileNm = path.join(temp('fang-profile-link-'), 'node_modules')
+  fs.mkdirSync(profileNm, { recursive: true })
+  const profileScope = path.join(profileNm, '@deepseek-ai')
+  fs.symlinkSync(motherScope, profileScope, process.platform === 'win32' ? 'junction' : 'dir')
+
+  const accel = makeAccelTree()
+  const out = writeAliasStubs({ profileNodeModules: profileNm, accelNodeModules: accel, specs: ['@deepseek-ai/dsh-session'] })
+  assert.equal(out.error, undefined)
+  assert.equal(fs.existsSync(path.join(motherScope, 'dsh-session')), false)
+  assert.equal(fs.existsSync(path.join(motherScope, 'cosmokit', 'index.js')), true)
+  assert.equal(fs.lstatSync(profileScope).isSymbolicLink(), false)
+  assert.equal(fs.existsSync(path.join(profileScope, 'cosmokit', 'index.js')), true)
+  assert.equal(fs.existsSync(path.join(profileScope, 'dsh-session', 'index.js')), true)
+})
+
+test('writeAcceleratedForkProfile: a pre-existing node_modules junction is broken before any write (v3.11.3)', () => {
+  const motherModules = path.join(temp('fang-mother-nm-'), 'node_modules')
+  writeJson(path.join(motherModules, '@deepseek-ai', 'cosmokit', 'package.json'), { name: 'cosmokit', version: '1.0.0' })
+  writeFile(path.join(motherModules, '@deepseek-ai', 'cosmokit', 'index.js'), 'export const mother = true\n')
+  const profileDir = temp('fang-fork-nm-')
+  fs.symlinkSync(motherModules, path.join(profileDir, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
+  const out = writeAcceleratedForkProfile({ profileDir, fangRoot: FANG_ROOT, homeDir: temp('fang-home-'), profileName: 'nm-link' })
+  assert.equal(out.ok, true, JSON.stringify(out))
+  assert.equal(fs.lstatSync(path.join(profileDir, 'node_modules')).isSymbolicLink(), false)
+  assert.equal(fs.existsSync(path.join(motherModules, '@deepseek-ai', 'dsh-session')), false)
+  assert.equal(fs.existsSync(path.join(motherModules, '@local')), false)
+  assert.equal(fs.existsSync(path.join(motherModules, '@twinsearth')), false)
+})
+
 test('writeAliasStubs: unsupported entries carry the disposition category', () => {
   const accel = makeAccelTree()
   const profileNm = path.join(temp('fang-profile-cat-'), 'node_modules')

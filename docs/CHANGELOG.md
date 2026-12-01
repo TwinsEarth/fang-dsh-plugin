@@ -1,3 +1,740 @@
+## v3.11.3（2026-12-01）
+**主题：根治加速核替身包穿透母 profile 导致的 DSH 启动炸弹（macOS / Windows / Linux 同一修法）**
+
+### 修复
+- `src/lib/accelerated-fork.mjs`：写任何 `@deepseek-ai/*` 替身包前，先对 `profile/node_modules/@deepseek-ai` 调 `ensureRealDirectory(..., { preserveEntries:true })`。若该路径是 symlink（POSIX）或 junction（Windows），先断链再建真实目录，并把链后的真实包（`cosmokit`、`schemastery` 等）逐个重新链接/复制回来；`@deepseek-ai` 作用域目录按包逐个物化，绝不再整域链接。`writeAcceleratedForkProfile()` 创建 `profile/node_modules` 后同样先物化，旧整树 junction 先断链。失败返回 `alias-scope-not-real` / `alias-stub-not-real` / `profile-node-modules-not-real`，不写入。
+- `src/lib/accelerated-fork.mjs`：替身包改为条件式导出。加速模块有 `default` 时生成 `export { default } from "<target>"` + `export * from "<target>"`；没有 `default` 时才保留 `import * as NS` + `export default NS`。已核实 8 个核心模块（`dsh-llm`、`dsh-session`、`dsh-agent`、`dsh-tools`、`dsh-system-prompt`、`dsh-user-approval`、`dsh-attachment`、`dsh-subprocess`）都有 `default`，不会再以命名空间对象冒充插件。
+- `src/plugins/orchestrator.mjs`：新增 `pruneStockCoreAliasStubs(profileDir, reason)`；`syncForkCoreMode()` 在 `desired === 'stock'` 时，**早退判断之前**对母 profile（`templateDir()`）与分身 profile（`task.homeDir/profiles/<profile>`）各执行一次 `pruneAliasStubs`。即使 `desired === current === stock && !force`、没有 reprovision，也会清掉上次加速分身遗留的替身包，并写 `fang/fork-core-alias-pruned` 审计。
+
+### 新增
+- `tools/release/profile-diagnostics.mjs`：只读诊断。`findAliasStubs()` 只识别 `version === 0.0.0-fang-alias` 的包；`inspectSubagentCompat()` 检测 `@deepseek-ai/dsh-tool-subagent` 与核心 dsh 的 0.2.x 代际差，stock 安装读不到 core 版本时按已知组合 `0.2.1-rc.5 → 0.2.2-rc.5` 推断，输出 `pnpm add @deepseek-ai/dsh-subagent-claude-code@0.2.2-rc.5 @deepseek-ai/dsh-subagent-codex@0.2.2-rc.5`。
+- `tools/fangctl.mjs`：`doctor` 增加 `alias-stubs`、`subagent-compat` 两项只读检查；两项均纳入安装包 `files`。
+
+### 测试
+- `test/accelerated-alias.test.mjs`：新增 default 导出断言、`@deepseek-ai` scope junction 防穿透、`node_modules` 整树 junction 防穿透；17/17 pass。
+- `test/forker-accelerated-sync.test.mjs`：3/3 pass。
+- `test/profile-diagnostics.test.mjs`：5 例覆盖 alias 识别、0.2.1/0.2.2 代际差、已知组合推断、同代通过、未安装静默；5/5 pass。
+- `test/orchestrator.test.mjs`：新增 stock autostart 在 `desired=current=stock`、无 reprovision 时仍清理母/分身 profile 的控制流测试；1/1 pass。
+- 定向 4 文件：26/26 pass；全量：**1681 pass / 0 fail / 13 skip**（217.0s）；e2e：**126/126**（5.7s）；allow-list routes=130 / findings=0。
+
+### 门禁（发布前必填，来自 dist/preflight.json）
+- tests: pass=1681 fail=0 skip=13（217.0s）
+- e2e: 126/126（5.7s）
+- routes: 130（allowlist findings=0） / plugins: 16
+- preflight: GREEN
+
+### 边界
+- 不修改用户 DSH profile、不热加载宿主、不重启宿主；替身包清理只在 fang 自己的 `syncForkCoreMode(stock)` 路径发生。
+- 不升级/不降级用户 profile 里的 subagent 依赖；`doctor` 只报告建议命令。
+- 不改变加速核 3.5.0 包内容与 1 GiB 体积门禁。
+
+### 回滚锚点
+- 上一稳定发布：v3.11.2（npm / GitHub tag / Release 均保留）。
+- 本地回滚：使用 `dist/dsh-fang-3.11.2.tgz` 重新部署；已删除的替身包不恢复（它们本来就是错误产物）。
+
+## v3.11.2（2026-12-01）
+**主题：根治 macOS 加速核安装：npm 解析与 registry 隔离**
+
+### 修复
+- `src/lib/accelerated-install.mjs`：不再直接 `spawn('npm')`。新增 `resolveNpmInvocation()`，按「显式 `FANG_NPM_BIN` → Node 自带 npm → Doubao 沙箱 runtime → 常见安装路径 → PATH」解析可执行 npm；命中 `npm-cli.js` 时用 `process.execPath` + `[npm-cli.js, ...args]` 启动，解决 macOS GUI 宿主 PATH 无 npm 导致的 `spawn npm ENOENT`。
+- 加速核安装子进程固定追加 `--registry=https://registry.npmjs.org/`、`--@twinsearth:registry=https://registry.npmjs.org/`、`--replace-registry-host=never`，并注入同口径 `npm_config_registry` / `npm_config_replace_registry_host`；只作用于本次安装，不修改用户全局/项目 npm 配置。用户级 `@twinsearth` 指向 GitHub Packages、默认 registry 为 npmmirror 时不再中途 404 或改写 tarball。
+- 解析失败返回结构化 `npm-not-found` + `searched` 轨迹；`state.json` 新增 `registry` / `npmSource`，`tools/release/accelerated-install.mjs` 输出 npm 来源；`client.js` 对 `npm-not-found` 显示可操作提示，不再显示裸 `spawn npm ENOENT`。
+- `client.js`：瓮城 Header 左上角副标题「母体 × 分身 · 三区控制台」增加 `hidden:true`，保留文案节点便于回溯；`test/client-fork-core-dom.test.mjs` 断言 `hidden`、`getAttribute('hidden')`、`getComputedStyle(...).display==='none'`，并保留右侧统计空间。
+
+### 门禁（发布前必填，来自 dist/preflight.json）
+- tests: pass=1682 fail=0 skip=3（dist/preflight.json，597.7s）
+- e2e: 126/126（93.9s）
+- routes: 130（allowlist findings=0） / plugins: 16
+- preflight: GREEN
+
+### 验证
+- 定向：`accelerated-install` / `accelerated-install-budget` / `forker-accelerated-discovery` / `fork-core-install-route` / `fork-core-settings` / `client-fork-core-dom` / `kernel` / `plugins-shape` / `role-extensions` 共 74/74 pass；`node --check` 通过。
+- macOS 真机（MacMini，2026-12-01）：从发布 tarball 解包后，在 `PATH=/usr/bin:/bin:/usr/sbin:/sbin` 下解析到 Doubao 沙箱 Node 22.23.2 + npm 10.9.8；`npm view @twinsearth/dsh@3.5.0 dist.tarball` 返回 `https://registry.npmjs.org/@twinsearth/dsh/-/dsh-3.5.0.tgz`；模拟 DSH 可执行文件时回退 `doubao-sandbox`，安装调用参数含三项 registry 隔离，fake install 写入 `npmSource:'doubao-sandbox'`。
+- macOS 现有环境未改 DSH profile、未热加载、未重启宿主；`~/.dsh/fang/accel` 仍为 3.5.0，profile 仍为 3.11.1，等待用户明确部署指令。
+
+### 边界（本版明确不做的事）
+- 不修改用户全局/项目 npm 配置，不替换用户 npm，不绕过登录、验证码、付费墙或权限校验。
+- 不改 DSH profile、不热加载宿主；不扩大到其他仓库或非 Fang 项目。
+- 不改变加速核 3.5.0 的包内容、体积门禁（1 GiB）与 fail-closed 语义；解析不到 npm 时显式失败，不静默回退 stock。
+
+### 回滚锚点
+- 升级前快照/上一代目录：active-v3.11.2-pre（母体）；merged-v3.11.2-pre（原身）；plugin-snapshot-<ts>（插件层）
+- 上一稳定发布：v3.11.1（npm / GitHub tag / Release 均保留）
+
+## v3.11.1（2026-12-01，发布）
+**主题：分身 Core 加速核一键安装修复 + 瓮城面板安装统计第二行（在线/7日/历史）**
+
+> 版本注记：v3.11.0 从未创建 tag 或发布，3.11 线首个发布由用户指定为 v3.11.1；跳号豁免见 `docs/RELEASE-WAIVER-v3.11.1.md`。
+
+### 修复
+- `src/plugins/forker.mjs`：新增 `installAccelerated(options)`，在同一个 `FANG_HOME` 下调用 `installAcceleratedCore()` 安装/修复加速核；安装失败返回结构化错误，不切换 `fork-core` 设置。
+- `src/plugins/orchestrator.mjs`：`POST /fang/api/fork-core` 在 `accelerated-cli-missing` 时保持 fail-closed，只有请求同时带 `install:true` 与 `confirmInstall:true` 才允许安装；安装后重新读取 `coreStatus()` 验证，通过后才持久化 `accelerated`。体积超限返回 `accelerated-install-too-large`，需 `confirmOversize:true` 才继续。
+- `client.js`：点击「分身Core核心加速引擎」遇到 `accelerated-cli-missing` 时弹出确认，用户确认后在同一次切档请求里带 `install:true` / `confirmInstall:true` 安装并修复；失败时保持原设置并显示错误，不再只弹警告。
+
+### 新增
+- `src/lib/install-stats.mjs`：安装身份与租约统计客户端。首次运行懒生成 32 字节随机 token，写入包根 `.fang-install.json`（`0600`，临时文件 + rename）；包根不可写时降级为 `sha256("path:"+realpath(packageRoot)+"|host:"+hostname)`，标记 `source:'path-host'` / `degraded:true`，这是唯一不重复计数的降级情况。
+- `GET /fang/api/install-stats`：返回 `online / sevenDay / history` 与租约状态。在线 = 最近 399 分钟内有租约回执的安装数；7日 = `lastSeen` 落在最近 7 天内的安装数；历史 = 安装事件累计、单调只增，同一 token 重启不重复，重装换新 token 再计一次。
+- `client.js`：瓮城 Header 改为纵向 `.fh-stats-stack`。第一行原 `.fh-stats` 胶囊内容完全不变；第二行 `.fh-install-stats` 显示「在线 X · 7日 Y · 历史 Z」，带小圆点、`title` 口径说明和 `data-state=ready/stale/unavailable`；租约不可达时三个值显示 `—`。
+- `tools/lease-server/server.py` + `fang-lease.service`：SQLite 租约服务，`POST /v1/lease`、`GET /v1/stats`、`GET /health`；`Store` 使用 `isolation_level=None` + 显式 `BEGIN IMMEDIATE`，避免事务嵌套错误。
+- 配置项：`installStatsEnabled`（默认 true）、`installStatsLeaseUrl`（默认 `http://43.142.74.71:38080`）、`installStatsHeartbeatMs`（默认 30 分钟）、`installStatsCacheMs`（默认 60 秒）；`FANG_LEASE_URL` 可覆盖地址，`FANG_INSTALL_STATS_DISABLED=1` 可完全关闭。
+- `.npmignore`：排除运行时 `.fang-install.json` 与临时 token 文件，安装身份不进入 npm 包。
+
+### 回归
+- `test/install-stats.test.mjs`：token 复用、包根只读降级、heartbeat/缓存、disabled 模式，4/4 pass。
+- `test/fork-core-install-route.test.mjs`：无确认不安装、仅 `install` 不安装、`install+confirmInstall` 安装并持久化、后续点击不重复安装，1/1 pass。
+- `test/client-fork-core-dom.test.mjs`：新增两条 Header DOM 回归，覆盖第一行五个标签保持、第二行数值渲染、不可用时三个 `—`；7/7 pass。
+- 定向重跑此前失败集 16 个文件：161/161 pass；全量：1688 tests / 1675 pass / 0 fail / 3 skipped / 10 todo（446.5s）；`npm run acceptance` GREEN，e2e 126/126（44.0s）；allow-list routes=130 / findings=0；main-city source grade=A / blockers=0。
+- 隔离宿主实测：安装统计路由返回 `online:1, sevenDay:1, history:1`；面板第二行实际渲染「在线 1 · 7日 1 · 历史 1」，第一行五标签完整，`.fh-stats-stack` 两个子节点，第二行 `data-state=ready`。
+
+### 发布注记
+- 本版是 3.11 线首个发布；不补发 v3.11.0，不改写 v3.10.10 及更早 tag。
+- 已知风险：租约服务当前为公网 HTTP、无鉴权，任何客户端都可以 POST 伪造 token 抬高历史计数；该计数仅用于面板展示，不作为计费或可信审计依据。后续版本应加共享密钥、签名或来源限制。
+
+### 边界（本版明确不做的事）
+- 不改第一行「母体 / 元主 / 分身 / 就绪 / 未握手」胶囊的内容与顺序。
+- 不改会话日志写入、压缩、保留策略；不移动、不删除任何会话文件。
+- 不触碰 DSH 宿主原生「队列 N」入口、其他插件或 DSH 客户端 profile；本地安装只通过安全部署脚本执行。
+- 不把安装统计接入计费、权限或任何强一致业务判断。
+
+### 回滚锚点
+- 升级前快照/上一代目录：active-v3.11.1-pre（母体）；merged-v3.11.1-pre（原身）；plugin-snapshot-<ts>（插件层）
+- 上一稳定发布：v3.10.10（npm / GitHub tag / Release 均保留）
+
+
+## v3.10.10（2026-12-01，发布）
+**主题：分身卡片显示真实会话日志体积（MB）；修正 `FANG_VERSION` 与包版本不一致**
+
+### 修复
+- `src/lib/fork-sessions.mjs` 新增并导出 `sumForkSessionBytes(homeDir)`：递归累加 `<home>/sessions/**/session.v4.jsonl.zstd` 的字节数；目录或会话不存在时返回 0。
+- `src/plugins/orchestrator.mjs` 的 `taskView()` 用真实会话字节和替换恒为 0 的 `projectBytes`；`GET /fang/api/tasks` 因此返回每个分身的全部会话日志体量。
+- `client.js` 的分身卡片体积改用 `formatSessionMB()`：0 显示 `0.00 MB`，非零保留两位小数 MB；不再走 `formatBytes()` 的 `<=0 → —` 分支。体积行仍在卡片展开区，折叠时不显示。
+- `src/kernel/types.mjs` 的 `FANG_VERSION` 同步为 `3.10.10`，与 `package.json` / `package-lock.json` 一致；`kernel.test.mjs`、`plugins-shape.test.mjs`、`role-extensions.test.mjs` 的硬编码版本断言同步更新。
+
+### 回归
+- `test/fork-sessions.test.mjs` 覆盖空目录、无会话、多会话累加；`test/orchestrator.test.mjs` 覆盖 `taskView.projectBytes` 来自真实会话字节；`test/client-fork-core-dom.test.mjs` 覆盖 `体积 0.00 MB` 与 `体积 2.50 MB`。
+- 定向回归：42/42 pass（kernel、plugins-shape、role-extensions、fork-sessions、client-fork-core-dom）+ orchestrator 1/1 pass；全量 preflight 与 e2e 以 `dist/preflight.json` 为准。
+
+### 边界
+- 只改显示与统计口径，不改会话日志写入、压缩和保留策略；不移动、不删除任何会话文件。
+- 体积是压缩日志文件字节和，不是解压后内存占用；按分身独立统计，不跨分身聚合。
+- 不触碰 DSH 宿主原生「队列 N」入口、其他插件或 DSH 客户端 profile。
+
+## v3.10.9（2026-11-30，候选）
+**主题：移除 `@twinsearth/dsh-fang-queue-journal` 子插件；隐藏输入框下方的恢复条**
+
+### 移除
+- 删除 `queue-journal/` 子包（`@twinsearth/dsh-fang-queue-journal`），不再作为 `optionalDependencies` 安装，也不再写入 `cordis.patch.yml` 的 bundle 行；DSH 客户端不再加载它的 composer UI。
+- 删除 `tools/recover-queue.mjs` 与对应的 `package.json#files` 条目；服务端 `/fang/api/composer/journal`、`/history`、`/composer/queue` 保留为 fail-closed 兼容面，缺少 `fangQueueJournal` 服务时统一返回 503 `queue-journal-disabled`。
+- 加速分身 profile 的 child junction 只保留 `dsh-fang-web-entry`；发布 workflow 不再发布 queue-journal 子包。
+
+### 回归
+- 删除 queue-journal 子包专用测试（默认关闭、历史按钮、DOM、host half）。保留 `boot-guard` 对“disabled 可选子行缺失不阻塞启动”的通用覆盖。
+- e2e 不再启用 queue-journal，改为断言 journal/queue 路由 503；`composer-journal` 存储层单测保留。
+
+### 边界
+- 不动 DSH 宿主原生的「队列 N」入口；本版只移除 Fang 自己的队列日志恢复条与子插件。
+- 不删除用户数据目录里已有的 `composer-journal.json` / `composer-journal-history.jsonl`。
+
+## v3.10.8（2026-11-30）
+**主题：修复 macOS 构建 tarball 的 AppleDouble 污染；3.10.6 / 3.10.7 弃用，改用 3.10.8**
+
+### 修复
+- `tools/release/build.mjs` 创建 tarball 时设置 `COPYFILE_DISABLE=1`，阻止 macOS `tar` 把 `com.apple.provenance` 等扩展属性写成 AppleDouble `._*` 条目。
+- 发布门禁不再用 `tar -tzf` 统计成员：macOS `bsdtar -t` 会隐藏 AppleDouble，导致 424 条目被误读成 212。改为直接解析 gzip 后的 tar 头，跳过 PAX/GNU 扩展头，按 npm 安装器看到的真实成员校验；发现 `._*` / `.DS_Store` 直接失败。
+- `fangctl appledouble` 保留：用于已安装 profile 的存量残留只读检查与隔离修复，不替代构建门禁。
+
+### 发布注记
+- 3.10.6 / 3.10.7 的 npm tarball 实际为 **424 entries / 212 个 `._*`**，包含 `locale/._en.json`；npm 的 `fileCount=424` 是真实值，不是 ghost 元数据。3.10.7 的 GitHub Release 主包资产同样受影响。
+- 3.10.8 的 tarball 已实测 212 entries / 0 sidecars；具体大小与 SHA-256 见 `dist/manifest.json` 与 `RELEASE-v3.10.8.md`。
+- 3.10.6 / 3.10.7 在 npm 上标记 deprecated，升级目标为 3.10.8；GitHub `v3.10.7` tag 保留为历史，不再作为可用安装源。
+
+### 门禁（发布前必填，来自 dist/preflight.json）
+- preflight --e2e、全量测试、e2e、allow-list、crash-safety、main-city 结果见 `RELEASE-v3.10.8.md` / `AUDIT-v3.10.8.md`；最终构建以 `dist/manifest.json` 为准。
+
+### 边界
+- 不改浏览器、分身、队列、插件加载等运行时逻辑。
+- 不删除任何已安装 profile 中的 `._*`；`--fix` 只隔离。
+- 不重写 3.10.7 历史 tag；3.10.8 是修复版，3.10.7 弃用。
+
+## v3.10.7（2026-11-30）
+**主题：`fangctl appledouble` 只读检查 / 隔离修复 macOS `._*` 残留**
+
+> **发布注记（3.10.8 复核）**：本版 tarball 实际含 212 个 AppleDouble，共 424 entries；`locale/._en.json` 仍在包内。`tar -tzf` 在 macOS 上隐藏这些条目，导致发布记录误写为 212 entries。3.10.7 已弃用，安装请使用 3.10.8；根因与修复见 EB-32。
+
+### 新增
+- `fangctl appledouble`（别名 `apple-double`）：默认只读扫描 profile 内 `@twinsearth/*`、`@local/*` 已安装包中的 `._*` 与 `.DS_Store`，发现残留时打印相对路径并以退出码 1 结束；`--check` 与默认行为一致，`--json` 输出机读结果。
+- `--fix`：按相对路径把残留移入 `<dataDir>/archive/appledouble/<timestamp>/<package>/...`，不直接删除；跨盘符时自动退化为复制后删除源文件，保证可回滚。
+- `fangctl doctor` 新增 `appledouble` 检查项；有残留时 FAIL，并提示运行 `fangctl appledouble --fix`。
+- `tools/release/clean-apple-double.mjs` 新增 `findAppleDouble()` / `quarantineAppleDouble()`，与 `prepack` 共用同一套 sidecar 判定；扫描跳过 `node_modules`、`.git`、`dist`、`archive` 等目录，不跟随 symlink。
+
+### 文档
+- `docs/ERROR-BOOK.md` 登记 EB-31：安装目录残留 `locale/._en.json` 导致 DSH 包元信息错误；根因是早期 macOS → Windows 目录复制留下的 AppleDouble，npm 覆盖安装不会删除未知文件。
+- `docs/INSTALL.md` 增加「macOS 元数据残留」只读检查 / 隔离修复章节。
+
+### 门禁（发布前必填，来自 dist/preflight.json）
+- preflight --e2e：**GREEN**（2026-11-30T09:58:32Z，macOS）
+- 全量测试：1660 pass / 0 fail / 13 skip / 10 todo（1683 tests，206.8s）
+- e2e：125/125（5.8s）；路由契约 129（findings=0）；crash-safety 10/10；main-city source A、0 blocker
+- 构建产物：`dsh-fang-3.10.7.tgz`，994700 bytes，212 entries，SHA-256 `bdfb370161670b4816b4e1cf26242df5d512680ae16660bf5055c59d6418921d`
+
+### 边界（本版明确不做的事）
+- 只处理 profile 内已安装包的 `._*` / `.DS_Store`，不扫描用户数据目录、不修改包内容、不自动删除任何文件。
+- `--fix` 是隔离而非清理；隔离目录确认无误后需用户自行删除。
+- 不改变运行时浏览器、分身、队列与插件加载逻辑；不修复已经被污染的第三方包内部的业务文件。
+
+### 回滚锚点
+- 上一代：`v3.10.6`；代码可 `git revert` 本版提交，安装态回退到 3.10.6 即恢复无该命令的状态；隔离区文件可按相对路径移回原包。
+
+## v3.10.6（2026-11-30）
+**主题：macOS/Safari 系统默认浏览器回退（不再拒绝打开）+ 输入框下方撤掉「历史」按钮 + macOS 孤儿分身可回收**
+
+> **发布注记**：`3.10.5` 在 npmjs 上因残留 staged 记录进入半发布状态（版本元数据存在、tarball 404，且其内容是从仓库根打包的 424 文件包，不是审计过的 212 文件产物）。按 npm 规则该版本号不可复用，本版实际以 `3.10.6` 发布；`3.10.5` 保持弃用，`latest` 已回退到 `3.10.4` 后再推进。
+
+### 修复
+- **macOS 现在能打开分身与元主 Web**：`findBrowserPath()` 原先只扫 Windows 的 Edge/Chrome 路径，macOS 必然返回空 → `launchTaskBrowser()` 返回 `browser-unavailable` → `/fang/api/tasks/open` 503 → 客户端命中「绝不回退外部浏览器」分支，报「没有可用的托管浏览器（Edge/Chrome）」「已拒绝用外部浏览器打开分身」。现按平台给出候选（macOS：Chrome/Edge/Chromium/Brave；Linux：google-chrome/chromium 等），找不到时才走显式的系统默认浏览器通道。
+- **系统默认浏览器通道**：新增 `openInSystemBrowser()`（darwin `open`、win32 `explorer.exe`、其余 `xdg-open`，detached + unref），结果固定标记 `external:true / managed:false`，不进入 `runtimeBrowsers`、PID 登记、CDP 采样与内存看门狗；新增配置 `browserSystemFallback`（默认 `true`），置 `false` 即恢复原来的严格拒绝语义。
+- **文案与契约**：`client.js` 的 `FAILURE_HINTS` 与打开流程区分「托管打开」「系统浏览器打开」「打开失败」三种结果；成功提示明说「已在系统默认浏览器中打开……不在瓮城内存看门狗内」；失败标题从「打开被拒绝：没有可用的托管浏览器」改为「元主 Web 未能打开」/「分身未能打开」。`/api/tasks/open` 成功响应显式携带 `managed` / `external`，不再把所有 200 都标成 `managed:true`。
+- **输入框下方不再出现「历史 N」按钮**（独立包 `@twinsearth/dsh-fang-queue-journal@0.1.9`）：`queue-journal/client.js` 删除「历史 N」按钮、`showHistory` 快照面板、`journalHistory()` 拉取、`snapshotLabel()` 与 `QUEUE_ACTION_LABELS` 中的 `历史 \d+`；恢复条只在真有草稿/排队时渲染（`if (!hasEntry) return null`）。服务端 append-only 历史与 `/fang/api/composer/journal/history` 保留为手动兜底。
+- **macOS 孤儿分身回收**：`stalePidMatchesRecord()` 原先只走 PowerShell `Get-CimInstance`（Windows-only），macOS 上恒为 false，导致 stale registry 里的活进程既不回收也不计入 `killed`；现补 `ps -p <pid> -o command=` 分支并在指纹核对通过后 `SIGTERM`，指纹不符的陌生 PID 仍然放过（fail-closed 语义不变）。
+- **e2e 收口**：`tools/e2e.mjs` 在清理后显式 `process.exit(code)`，修掉 macOS 上「125/125 全绿却挂死、预检超时判红」（EB-30）。
+- 新增回归：`test/browser-system-fallback.test.mjs`（候选矩阵、三平台命令、注入式 spawn、失败与空 URL）、改写 `test/browser-open-refusal.test.mjs`（托管优先 + 回退可关 + 客户端永不 `window.open`）、`test/queue-journal-no-history-button.test.mjs`（无按钮/无面板/无拉取，路由保留）。`docs/ERROR-BOOK.md` 登记 EB-27 / EB-28 / EB-29 / EB-30。
+
+### 门禁（发布前必填，来自 dist/preflight.json）
+- preflight --e2e：**GREEN**（2026-11-30T03:06:25Z，macOS）
+- 全量测试：1657 pass / 0 fail / 13 skip（206.5s）
+- e2e：125/125（5.8s）；路由契约：129（allowlist，findings=0）；crash-safety：10/10；main-city source：A、0 blocker
+- 构建产物：`dsh-fang-3.10.6.tgz`，992887 bytes，212 entries，SHA-256 `82696a4888bdf87ea9fc953897025f23b80d43189cfc251617e5a2d8ef80e191`
+- 策略矩阵与配置说明见 `BROWSER-OPEN-POLICY.md`；本版已发布 npm 3.10.6 与 GitHub `v3.10.6`。
+
+### 边界（本版明确不做的事）
+- Safari 没有 CDP，**永远不可能**成为托管浏览器；系统浏览器通道只是「能打开」，无法采样页面/内存指标，也无法被 panic 或看门狗关闭，界面必须如实说明。
+- `browserSystemFallback` 只影响「一个托管 Chromium 都找不到」的情况；机器上装了 Chrome/Edge 时仍优先托管（要强制外部打开需显式配置，本版不提供该开关）。
+- 历史对话框按钮只是撤掉 UI 入口，不改 journal 落盘格式、不改服务端路由，已有快照文件不删除。
+- macOS 孤儿回收只在 `rec.child` 不存在（宿主重启后从 registry 恢复）时生效；宿主内的正常 stop 仍走 child 句柄。
+
+### 回滚锚点
+- 上一代：`v3.10.4` / `Fang-v3.10.4`；代码可 `git revert` 本版提交，安装态回退到 3.10.4 即恢复「无托管浏览器则拒绝打开」与「历史」按钮。
+
+## v3.10.4（2026-11-30）
+**主题：Host CDP 空值防崩溃 + 分身会话压缩日志体积 MB 显示**
+
+### 修复
+- `cdpTargets()` 在 CDP HTTP 非成功、响应不是数组、fetch 异常或超时时返回 `null`；`sampleManagedBrowser()`、`flushManagedBrowser()`、`setManagedBrowserLifecycle()` 现在均先处理空值并返回 `browser-cdp-unavailable`，不再因读取 `null.length` 让 DSH Host exit 1。
+- 空数组继续保持原有 `no-page` / `browser-cdp-no-page` 语义，不把“CDP 不可用”和“没有页面”混为一谈。
+- `listForkSessions()` 的 API 映射保留扫描器已经取得的 `bytes`；分身会话每行新增 `.fork-session-size`，固定按 `bytes / 1048576` 以 MB 显示并保留两位小数。
+- 新增 CDP 空值、真实会话文件字节数与 MB DOM 回归；`docs/ERROR-BOOK.md` 登记 EB-25 / EB-26。
+
+### 门禁（发布前必填，来自 dist/preflight.json）
+- 全量 preflight --e2e：**GREEN**（2026-11-29T22:45:41Z）
+- 全量测试：1656 pass / 0 fail / 3 skip（588.7s）
+- e2e：125/125（44.0s）
+- 路由契约：129（allowlist）；crash-safety：10 项全通过；main-city source/package/publish：A、0 blocker
+- 构建产物：`dsh-fang-3.10.4.tgz`，962372 bytes，212 entries，SHA-256 `2db57eb1d0d57f3a254b8c0e82144398ae426add2b186bcec69fe6c88dfc2f45`
+
+### 边界（本版明确不做的事）
+- 体积指该会话 `session.v4.jsonl.zstd` 压缩日志文件的磁盘字节数，不是解压后正文大小，也不是整个分身 home / workspace 的总占用。
+- CDP 不可用时只安全降级并等待后续采样，不假装浏览器已恢复，也不改变现有浏览器关闭与内存守卫策略。
+- API 只新增向后兼容的 `bytes` 字段；不改变会话扫描顺序、标题提取、归档/置顶状态或公开插件契约。
+- 桌面 profile 需升级并重启 DSH 后加载新 server/client half。
+
+### 回滚锚点
+- 上一代：`v3.10.3` / `Fang-v3.10.3` 交付目录；代码可 `git revert` 本版提交，安装态按既有停宿主流程回退到 3.10.3。
+
+## v3.10.3（2026-11-29）
+**主题：顶部置顶通知单槽 3 秒归档 + 分身看护单行与右下角收起**
+
+### 新增
+- `client.js` 新增 `TOP_NOTICE_INBOX_DELAY_MS=3000` 与 `renderTopNotice(S, app)`：把 `renderNotices`、`renderApprovals`、`renderForkSupervision` 的所有候选收进单槽，同一时刻只 append 一条最新通知；其余候选不占顶部 DOM。
+- 所有置顶候选统一 3 秒归档：到时写入 `S.messageInbox` / `fang.messageInbox.v1`，并加入 `S.hiddenNotices`（分身看护则收起为右下角入口）；旧 `armNoticeArchive` 的 30 秒仅保留给 toast/modal，避免误伤。
+- 「分身看护」新增 `.fang-supervision-bar` 单行布局：标题、两个开关、持久化状态、多开确认与收起在同一行；新增 `S.forkSupervisionCollapsed`、`S.forkSupervisionAutoHideDone` 与 `app.setForkSupervisionCollapsed()`。
+- 右下角新增 `#fang-bottom-dock`，收起后的 `#fang-fork-supervision-pill` 固定在「日志」按钮左侧；点击 pill 可重新展开，`manual:true` 的手动展开不再被 3 秒定时器重复收起。
+- 收件箱/标题及关闭提示中的“30 秒”文案同步改为“置顶提醒 3 秒”，toast 与 modal 的 30 秒归档保持不变。
+- 新增 `test/client-top-notice-dom.test.mjs`，覆盖单槽、3 秒归档、单行看护栏、pill 与日志同 dock、手动展开不复收；`npm run test:dom` 纳入该测试。
+
+### 门禁（发布前必填，来自 dist/preflight.json）
+- tests: 1653 pass / 0 fail / 3 skip（1666 tests，10 todo）
+- e2e: 125/125
+- routes: 129（allowlist） / plugins: 16
+- preflight: GREEN
+
+### 边界（本版明确不做的事）
+- 按“所有置顶消息”执行后，Safe Mode、页面文件、宿主压力、迁移报告等安全横幅也会在 3 秒后收起；需要常驻的安全告警需要后续单独加 critical 例外。
+- 单行布局在极窄面板下会裁剪次要状态文本；操作按钮固定在右侧，优先保证「多开确认/收起」可达。
+- 不改变服务端 API、profile 兼容归一化、浏览器多页策略或公开插件契约；桌面 profile 仍需重启 DSH 才会加载新 client half。
+- 本次不发布 contract 包（无契约变更），发布顺序仍先确认 contract 已存在，再发布 dsh-fang。
+
+### 回滚锚点
+- 升级前快照/上一代目录：active-v3.10.3-pre（母体）；merged-v3.10.3-pre（原身）；plugin-snapshot-<ts>（插件层）
+
+## v3.10.2（2026-11-29）
+**主题：fork profile scope/engines 彻底归一化、浏览器同一 app 窗口多页并行与无 pagefile 5 页上限**
+
+### 新增
+- 新增 `src/lib/profile-compat.mjs`：按实际核心解析 `@deepseek-ai` / `@twinsearth` scope，解析安装态 DSH 版本，保守判断 `engines.dsh`（exact、`>= <`、`^`、`~`、`||`、hyphen range，未知语法 fail-closed）。
+- `applyForkProfileCompatibility()` 接入每次 spawn：新生成、重放、恢复、stock、accelerated、cleanTemplate 均在启动前归一化 profile `bundles` 与 `cordis.patch.yml` 的 `name:` 行；未安装包标记 `bundle-not-installed`、engines 不兼容标记 `engines-incompatible` 并丢弃。
+- 干净模板、welcome notice、headless directory-picker overlay 全部参数化 scope，不再硬编码 `@deepseek-ai/*`；`buildTemplatePackageJson({coreScope})`、`buildWelcomeNoticePatch(scope)`、`buildHeadlessPickerOverlay({hostScope,clientScope})`。
+- 实验性 surface 只补实际安装的官方实验 bundle 与 node-compat；accelerated 缺包丢弃，stock app.asar 无 manifest 时信任 canonical `@deepseek-ai`。
+- `browserSingleAppWindow` 默认 `true → false`：同一 app 窗口允许多页面并行，每页 renderer 常驻。
+- 新增 `BROWSER_NO_PAGEFILE_MAX_PAGES=5` 与 `resolveBrowserPageLimit()`：单 app 模式 1 页；有 pagefile 不主动关闭额外页面；无 pagefile 最多 5 页。
+- 修复 `launchTaskBrowser` 中 `pagefileMissing` 未定义导致的 `ReferenceError`；启动与 watchdog 共用 `pageLimit`。
+- fork 启动等待从 60s 提升到 120s：重载或实验 bundle 较多时，分身可能仍在初始化但 60s 内未输出 URL，旧超时会误杀并向上返回 `spawn-failed`。超时/异常退出同时写 `run/fork-startup.log`（token 脱敏），保留启动现场。
+
+### 门禁（发布前必填，来自 dist/preflight.json）
+- tests: 1600 pass / 0 fail / 13 skip
+- e2e: 125/125
+- routes: 129（allowlist） / plugins: 16
+- preflight: GREEN
+
+### 边界（本版明确不做的事）
+- im2a `3.3.3` / w2m `3.5.6` 的旧 `engines.dsh` 与 3.5.0 不兼容，本版将其从 bundles 丢弃（依赖和安装保留），不再用 exact-version 豁免强行激活；需插件方发布兼容版本。
+- 无 pagefile 5 页上限只有纯函数与单元测试覆盖，未在真实无 pagefile 环境跑多页；本机有 pagefile，实际不主动关闭额外页面。
+- 桌面 profile 由 Electron 管理，`browserSingleAppWindow=false` 需重启 Fang/DSH 后加载，CLI 无法 `--dump-config` 验证。
+- 不改变 npm 包名、安装入口、DSH 插件契约或公开 API。
+
+### 回滚锚点
+- 升级前快照/上一代目录：active-v3.10.2-pre（母体）；merged-v3.10.2-pre（原身）；plugin-snapshot-<ts>（插件层）；
+- 浏览器策略回退：`fang-orchestrator.config.browserSingleAppWindow` 改回 `true` 或删除该行。
+- profile 归一化回退：恢复 profile 备份的 `package.json` / `cordis.patch.yml`；已丢弃的第三方 bundle 需确认 engines 兼容后重新安装并加入。
+
+## v3.10.1（2026-11-29）
+**主题：客户端分阶段加载、浏览器每页独立 renderer 与页关闭回收、Job 内存阈值调整**
+
+### 新增
+- 派生 fork 时写入 DSH `modules.stagedLoading`：30 秒内置插件、60 秒官方实验插件、100 秒第三方插件；只纳入声明 `dsh.client.platform === 'web'` 的客户端包，同时生成 `@twinsearth` / `@deepseek-ai` 双 scope 变体。
+- 托管浏览器改为 `--process-per-tab`，删除 `--renderer-process-limit=1`，增加 `--disable-background-mode`；页面关闭后 watchdog 在 5 秒无 page target 时回收整棵浏览器树。
+- 分身 Job 单进程上限默认 `3000 MB`；浏览器 Job 总上限默认 `6666 MB`。浏览器单进程 `2048 MB` 与分身 Job 总上限 `4096 MB` 保持不变。
+- 关闭原因细分 `host-memory` / `host-panic` / `browser-oom` / `browser-heap` / `dom-limit` / `capacity` / `idle`，任务卡不再统一显示“内存保护关闭”。
+- 修复 PowerShell warning 前缀导致进程表 JSON 解析失败，保障 Commit 预算可用。
+
+### 门禁（发布前必填，来自 dist/preflight.json）
+- tests: pass=1587 fail=0 skip=13
+- e2e: 125/125
+- routes: 129（allowlist） / plugins: 16
+- preflight: GREEN
+
+### 边界（本版明确不做的事）
+- 分阶段加载需要 DSH 侧 `@twinsearth/dsh-client-modules` 支持 `stagedLoading`；当前安装态若为 3.5.0 原版，配置不会生效。
+- `browserSingleAppWindow` 仍默认单页；多页面并行常驻需另行调整。
+- 不修复当前真实 fork profile 的 `@deepseek-ai` / `@twinsearth` scope 与 im2a / w2m engines 兼容阻塞。
+
+### 回滚锚点
+- 升级前快照/上一代目录：active-v3.10.1-pre（母体）；merged-v3.10.1-pre（原身）；plugin-snapshot-<ts>（插件层）
+
+## v3.10.0（2026-11-28）
+**主题：安装链修复：移除 postinstall，清理脚本改到 prepack**
+
+### 根因
+- 包内 `postinstall` 在 pnpm 11 下属于依赖 build script；pnpm 默认拒绝执行，非交互更新器无法回答 `approve-builds`，把本次升级判为失败并回滚。
+- 手动卸载重装走交互安装，批准 build script 后才成功，因此表现为「只能重装、每次弹窗」。
+- 3.9.10 的 `postinstall` 只清理 macOS `._*` / `.DS_Store` / locale sidecar，不参与运行逻辑。
+
+### 修复
+- `package.json` 删除 `postinstall`，新增 `prepack`：`node tools/release/clean-apple-double.mjs && node tools/release/clean-locale-sidecars.mjs`。
+- `tools/release/build.mjs` 只把 `prepack` 写入 staged package metadata，不再向发布包注入安装期 hook。
+- 新增 package metadata 回归：`prepack` 存在，`preinstall` / `install` / `postinstall` 全部不存在。
+- 版本号与 `FANG_VERSION` 提升到 `3.10.0`。
+
+### 兼容性
+- 运行时代码与 3.9.10 一致；本版只改发布包生命周期与版本元数据。
+- 用户安装/升级不会再触发 `pnpm approve-builds`；已安装版本可在下一次正常升级到 3.10.0。
+
+## v3.9.10（2026-11-27）
+**主题：分身 Web 并发配额分层 + 单 Web 锁修复**
+
+### 配额分层
+- 新增 `src/lib/fork-capacity.mjs`：普通版 `5`、专业版 `20`（暂未开放）、团队版 `100`（预留未开放），同时约束任务槽位 `maxForks` 与托管浏览器窗口 `maxOpenForkBrowsers`。
+- 当前发行版只激活普通版；专业版/团队版只保留常量与上限表，未接入授权或套餐开关。
+- `maxForks` 默认 `5`、硬上限 `100`；`maxOpenForkBrowsers` 默认 `5`、硬上限 `100`；`forker` 同步为默认 `5` / 硬上限 `100`。
+- 端口池 18000–18100 共 101 个，团队版 100 个分身仍有 1 个余量。
+
+### 单 Web 锁修复
+- 根因：`maxOpenForkBrowsers` 旧默认 `1`，打开第二个分身 Web 时会按 LRU 关掉另一个；这不是内存不足。
+- 普通版默认改为 5 个并发 Web；内存/Commit 守卫仍在第二道门独立裁决，不会因配额改成 1。
+- `memoryGuardDefaults().singleActiveFork` 改为 `false`，单活跃仅保留为显式应急开关。
+
+### 可观测与文案
+- `status.capacity` 增加 `edition/editionLabel/browsers{limit,hardMax,defaultLimit,used}`；客户端容量条显示 `Web x/y`。
+- 新增关闭原因 `capacity`；`max-open-fork-browsers` 归类为「并发配额关闭」，不再显示成「内存保护关闭」。
+
+### 测试
+- 新增 `test/v3910-fork-capacity.test.mjs`：版表 5/20/100、夹紧规则、Config 默认、status 双容量面。
+- 更新既有配额、package metadata、cordis patch、close-reason 与 client 基线断言。
+
+## v3.9.9（2026-11-27）
+**主题：安全收口版：权限第二道门、内存/身份回收、发布工具链与 P3 结构门**
+
+### 权限
+- `permissions.mjs` 新增 `host` 环境；`auto` 按运行时角色映射（母体 `host`、fork/consumer `derived`），显式 `mirror/essence/derived` 才收紧。
+- orchestrator 在 `roleGate` 后、路由 handler 前对写请求执行 `enforcePermission`；adapter 在 `command()` 执行前判定 `fork-session`/`archive`。
+- 拒绝统一 403 `permission-denied`，带 `action`/`envType`；未知环境/动作 fail-closed。
+
+### 内存/身份
+- `memoryKill` 身份不匹配保留 `task.orphan`，新增 `POST /fang/api/tasks/reprobe` 与 `reclaimOrphan()`；根 PID 复用不误杀。
+- 托管浏览器 close 必须带身份指纹，缺失 `identity-required`；启动先写 provisional tokens。
+- `accelerated-web` 的 start/status/stop 全部先验身份，不匹配不 taskkill、不报 running。
+
+### 发布工具链
+- `publish-npm.mjs` 200/201/202 统一先 `SUBMITTED`，registry 读回同版本后才 `PUBLISHED`；超时 `UNCONFIRMED` 退出码 3。
+- `verify-release --at-head` 断言 tag==HEAD 且 AUDIT/RELEASE/架构图与 HEAD 一致；`release-order` 自动检查，先提交 docs 再打 tag。
+
+### P3
+- 新增 `p3-structural-smoke.test.mjs`：compose 嵌套 Config + 17 插件表、包根 re-export、watchdog-sidecar 真实拉起。
+- 新增 `empty-catch` 基线门：461 处（459 注释-only + 2 裸）按文件冻结，不批量替换，新增即失败。
+- 14 个未引用模块裁定：10 保留 / 4 删除候选（`fork-export`、`fs-guard`、`reflow`、`interaction-poke`）；本版不删除。
+
+### 测试
+- 全量 `test-399-final9.log`：1599 tests / 1576 pass / 0 fail / 13 skipped / 10 todo。
+- P3 定向 6/6；compose/watchdog 相关 26/26；13 个模块测试 79/79。
+- 真机未回归：未部署新版，`task_mwqenfnxpobe` 同类一键修复待安装后复测。
+
+## v3.9.8（2026-11-27）
+**主题：打开分身热修：fork 公开健康探针 + 一键修复 bundle 复检**
+
+### 根因
+- `GET /fang/api/health` 只由 `orchestrator` 注册，而 `orchestrator` 的 `roleGate` 只在 mother 激活；分身进程实际加载的是 adapter。`probeForkHealth()` 先请求 `/fang/api/health` 得 404，再回退到 DSH 核心受保护的 `/api/health` 得 401，最终报 `fork-health-endpoint-unavailable`，即使 session 与 adapter 均正常。
+- `restoreTask()` 与 `autostartForks()` 在 `syncForkCoreMode()`/`provision()` 之前检查 `forkBundlePath()`。一键修复 `resetForkConfig` 后 profile 的 `node_modules/@twinsearth` 缺失，守卫直接返回 `fork-bundle-unavailable`，provision 永远没有机会重建镜像。
+
+### 修复
+- adapter 在 fork 角色注册公开 `GET <prefix>/api/health`（默认 `/fang/api/health`），返回 `ok/role/version/pid/taskId/sessionId/uptimeMs/adapter`；仍执行 loopback Host / Origin / Sec-Fetch-Site 校验，但公开只读不要求 Bearer。
+- restore 将 bundle 检查移到 `syncForkCoreMode(task,{force:true})` 之后；autostart 在 bundle 缺失时强制 provision，随后复查 bundle。`fork-bundle-unavailable` 不再阻断一键修复的 node_modules 重建。
+- v3.9.7 的宿主压力阈值 200/300/500 MB、3000/3600/3900 MB 不变。
+
+### 测试
+- `test/adapter.test.mjs` 43/43 PASS，新增 fork `/fang/api/health` 公开探针形状与 token 不泄露断言。
+- 真机 fork 模板复现：3.9.7 下 `/fang/adapter/identity` 200、`/fang/api/health` 404、`/api/health` 401；3.9.8 构建后 `/fang/api/health` 200。
+
+## v3.9.7（2026-11-27）
+**主题：宿主压力阈值对齐版：宿主压力横幅与准入改用 200/300/500 MB + 3000/3600/3900 MB**
+
+### 根因
+- v3.9.6 只修改了 `fork-health.mjs` 的分身打开门禁；`host-pressure.mjs` 的宿主 session 体量守卫仍保留旧的 512/1024/2048 MB 合计线与 16/32/64 MB 单文件线。重启宿主后，365.5 MB 合计 / 60.9 MB 单文件的真实会话仍显示“宿主压力预警”，与 v3.9.6 已确认的新阈值不一致。
+
+### 修复
+- `SESSION_FOOTPRINT_DEFAULTS` 改为合计 `3000/3600/3900 MB`、单文件 `200/300/500 MB`。
+- `orchestrator` 六个 `sessionFootprint*` / `sessionFile*` schema 默认值同步改为新阈值；配置覆盖仍可用。
+- session 体量等级改为严格 `>`：恰好 200/300/500 MB、3000/3600/3900 MB 仍属较低一档；超过 500 MB 单文件或 3900 MB 合计才进入 emergency。
+- Host JS heap 的 1024/1536/2048 MB 阈值保持不变，本版只对齐 session 体量阈值。
+
+### 测试
+- 定向 `test/v3814-host-guard.test.mjs` 6/6 PASS；覆盖 365.5 MB / 60.9 MB 不再预警、200/300/500 MB 与 3000/3600/3900 MB 精确边界、单文件 gate 与合计 totalGate 分离。
+- `test/v386-crash-closures.test.mjs` + `test/v387-crash-prevention.test.mjs` 19/19 PASS，v3.9.6 的分身健康与多帧 zstd 修复未回归。
+
+## v3.9.6（2026-11-27）
+**主题：会话健康阈值版：多帧 zstd 崩溃修复 + 200/300/500 MB 单文件与 3000/3600/3900 MB 合计阈值**
+
+### 根因
+- 双击“打开分身”触发宿主 `ZSTD_error_prefix_unknown` / `Unknown frame descriptor`：`countSessionEvents()` 把 DSH 的多帧 `session.v4.jsonl.zstd` 直接接到 `zlib.createZstdDecompress()`。Node 的流式 zstd 只消费第一帧，第二帧 magic 落在 `node:zlib:193` 并成为未捕获错误，母体 host 退出。
+- 旧健康门禁把 20 MB 单文件直接判 `session-too-large`；真实 21.8–63.9 MB 会话被误伤。
+
+### 修复
+- `fork-health` 改为按 zstd 帧边界逐帧 `zstdDecompressSync` 统计，不再给多帧日志挂流式解码器；保留压缩读取上限，避免把大会话整读进内存。
+- 单文件策略：`>200 MB` 警告、`>300 MB` 二次确认、`>500 MB` 硬上限；分身内合计：`>3000 MB` 警告、`>3600 MB` 二次确认、`>3900 MB` 硬上限。
+- 警告/确认档跳过事件计数（`scanSkipped:true`），避免健康检查本身制造内存压力；硬上限仍拒绝打开。
+- `POST /fang/api/tasks/open` 支持 `confirmLargeSession:true`；需确认时返回 409 `fork-session-confirmation-required` 和 `sessionPolicy`，客户端展示确认弹窗；确认后放行，硬上限即使确认也拒绝。
+- `browser-health.jsonl` 记录 `scanSkipped` / `policy`；拒绝与待确认写入审计。
+
+### 测试
+- 定向回归 19/19 PASS（含多帧 zstd、200/300/500 MB、3000/3600/3900 MB、跳过事件计数）。
+- 全量 1566 tests / 1513 pass / 30 fail；30 条均为既有 orchestrator 临时夹具缺 bundle 的 `fork-bundle-unavailable`，无新增失败；详见 `docs/AUDIT-v3.9.6.md`。
+
+## v3.9.5（2026-11-26）
+**主题：crash-loop Safe Mode 永久闩锁热修**
+
+### 根因
+- v3.9.4 的 `shouldAutoClearSafeMode()` 显式排除 `crash-loop-*`；真实宿主两次 `unclean-shutdown`（Commit 余量 25 GB、heap 正常、单会话 61 MB）即被判 `crash-loop-10m`，`hostAdmissionClosed` 永久为真，启动分身返回 `host-admission-closed`。
+
+### 修复
+- `crash-loop-*` 在 Commit ≥2345 MB 时自动解除；`manual-panic` 仍保留人工确认。
+- 新增 `hasHostCrashPressure()`：仅低 Commit、heap critical/emergency、session emergency 才允许 crash-loop 封门。
+- 自动解除后清空 `host-crashes.json` 窗口计数（JSONL 审计保留），避免下次正常重启复发。
+- 新增 `ensureHostAdmission()`：create/restore/sync/open-browser/open-url 准入前先尝试恢复。
+- 宿主压力横幅补全单文件阈值 16/32/64 MB。
+
+### 测试
+- 定向回归 119/119 PASS；详见 `docs/AUDIT-v3.9.5.md`。
+
+## v3.9.4（2026-11-26）
+**主题：配额/SafeMode 口径重定 + 页面文件去强制 + 消息收件箱 + 元主 bundle 修复**
+
+### 配额
+- 元主：默认配额 3，硬上限 6；`VIP_QUOTAS` 全部 tier 的 `maxEssences/maxSubEssences` 不得超过 6，free 为 3。
+- 分身：默认容量槽位 8，硬上限 62；`DEFAULT_MAX_FORKS=8`、`HARD_MAX_FORKS=62`，schema 与 forker 配置都硬夹到 62。`status.capacity` 返回 `slots/hardMax/defaultLimit/limit/used`，客户端不再硬编码 7 槽。
+
+### SafeMode / Commit
+- `SAFE_MODE_AUTO_CLEAR_COMMIT_MB=2345`：Commit 余量 ≥2345 MB 时，`safeModeStatus` 自动清除内存类 Safe Mode 闩锁，不需要手动点按钮；手动 Panic 与 crash-loop 闩锁不自动清除。
+- 用户仍可 `resetSafeMode({force:true})` 强制解除；强制解除不会自动拉起分身。
+- `FORK_COMMIT_HARD_MIN_MB=999`：CommitFree <999 MB 时，`memoryGate` 对所有派生/启动/打开/还原路径返回 `commit-critical`，禁止派生新分身、禁止启动已有分身；客户端以 7 秒可关闭弹窗提示。
+- `hostCriticalFreeMB` 默认从 4096 调整为 2345；`memoryMinFreeMB` 默认从 3000 调整为 999。
+
+### 页面文件
+- 取消“未启用页面文件，已强制单分身”：`decidePagefileBootPolicy` 的 `singleForkOnly` 固定 false，`evaluatePagefileSingleFork` 的 `limited` 固定 false。
+- 托管浏览器不再因页面文件缺失被压到 1 个；`maxOpenForkBrowsers` 是唯一并发口径。
+- 页面文件缺失只保留可关闭的黄色提醒；文案明确“仅提醒，不限制分身”，不要求用户设置虚拟缓存。
+
+### 消息与弹窗
+- 新增消息收件箱（localStorage `fang.messageInbox.v1`，上限 100 条）；顶部“消息 (n)”入口。
+- 所有 toast/通知 30 秒后自动归档进收件箱；toast 增加关闭按钮。
+- Safe Mode、页面文件、宿主压力、磁盘卫生、迁移报告横幅增加关闭按钮与 30 秒自动归档；关闭即归档。
+- 状态提示 `setNotice` 也走 30 秒归档定时器，不再长期霸屏。
+
+### 元主第三方插件
+- 修复 `cannot resolve profile bundle "@twinsearth/dsh-2xray"`：运行态 profile 缺少 `node_modules/.modules.yaml` 时，从母体复制并按目标盘对齐 `storeDir/virtualStoreDir`，防止 pnpm 把依赖移到 `.ignored`。
+- `syncProfileModulesFromMother` 优先从 `.ignored` 还原缺失包，再回退母体复制。
+
+### 测试
+- 新增 `test/v394-adjustments.test.mjs`（6 组），targeted 回归 79/79 PASS（v394 + 配额 + SafeMode + pagefile + host-redline）。
+- 全量测试结果见 `docs/AUDIT-v3.9.4.md`；不把 RED 写成 GREEN。
+
+### 发布
+- 本版执行三方发布：npm `@twinsearth/fang-dsh-plugin@3.9.4`、GitHub `v3.9.4` tag/Release、项目目录发布包与报告。
+
+## v3.9.3（2026-11-26）
+**主题：迁移报告按钮闭包作用域修复 + 3.9.2 测试期望值校准**
+
+### 迁移报告按钮
+- 修复 `renderMigrationReportBanner` / `dismissMigrationReportBanner` 位于 `createConsole` 外层，却引用内层 `openMigrationReport`、`S`、`render` 的闭包断裂；这是 3.9.2 母体日志中 `openMigrationReport is not defined` 与 `S is not defined` 的根因。
+- “查看”改为 `app.openMigrationReport()`；“关闭”改为 `dismissMigrationReportBanner(S, app, file)`，并通过 `app.render(true)` 重绘。
+- app 对象保留对外签名 `dismissMigrationReportBanner(file)`，内部转发到带 `S/app` 的实现。
+- `test/client-migration-report.test.mjs` 改为断言 app surface，不再要求直接调用局部函数；新增作用域回归，覆盖查看、关闭、关闭后隐藏。
+
+### 测试校准
+- `test/adapter.test.mjs` 的 `heartbeatMs` 期望由 `5000` 改为 `15000`，与 3.9.2 已生效的 15s 心跳一致。
+- 3.9.2 GitHub Actions 的 Node 22/24 两条红均为测试期望滞后；本版全量测试仍为 RED（1557 tests / 1479 pass / 55 fail），未全部 triage，发布走 `--skip-preflight`，不得写成门禁 GREEN。
+
+### 发布
+- 本版执行三方发布：npm `@twinsearth/fang-dsh-plugin@3.9.3`、GitHub `v3.9.3` tag/Release、项目目录发布包与报告。
+
+## v3.9.1（2026-11-26）
+**主题：包元信息热修 + B2 / C1–C6 收口**
+
+### 包元信息
+- `cordis.patch.yml` 自带的 `maxForks: 8` 改为 `1`；`Config.maxForks` 接受旧配置的 1–64，但 `apply()` 仍硬限 1、禁用 `allowMultiFork`。
+- 打包层过滤 `locale/._*`、`.DS_Store`；package-smoke 增加 locale language-id / AppleDouble 与 `maxForks: 8` 门禁。
+- 新增 `postinstall` 清理 locale 的 macOS 伴随文件；`tools/release/clean-locale-sidecars.mjs` 随包发布。
+- 本版修复 `3.9.0` 的 `maxForks: 8` 与 locale sidecar 安装错误；详见 `docs/AUDIT-v3.9.0-PKG.md`。
+
+### C1–C6
+- C1：`lastHostMetrics` 落盘间隔 15s → 5s，与 5s host tick 对齐；硬杀后 `host-state.json` 最多滞后一个 tick。
+- C2：`host-crashes.json` 崩溃循环窗口改为配置 `hostCrashWindowMinutes`（默认 10，1–1440 分钟）；safe-mode 原因、状态与 UI 文案同源。
+- C3：`hostEmergency` 的 `allTasks` 不再跳过 `ARCHIVED`；只清 PID/token/浏览器并保留归档状态，不把归档任务降级为 `FAILED`。
+- C4：新增 UI 按钮与 `GET/POST /fang/api/forks/multi-fork` 二次确认；仍需显式 token，且只返回 `enabled:false / hardLimit:1`，不构成多开旁路。
+- C5：新增 `processPriority` 档位 `below-normal | idle`；托管浏览器与三个分身启动/恢复点统一传 `priorityClass`，Idle 只在显式配置时使用。
+- C6：迁移报告按钮改为直接调用本地 `openMigrationReport()`，不再依赖 `app.openMigrationReport` 方法；定位结论见 `docs/AUDIT-v3.9.0-C.md`。
+- 随 v3.9.1 发布；v3.9.0 已发布包不含以上改动。
+
+### B2
+- 单文件 session 紧急线由 48 MB 调整为 64 MB；警告 16 MB、严重 32 MB 与合计 512/1024/2048 MB 门保持不变。60.91 MB 现场文件不再触发单文件 `gate`，但仍显示 critical；64 MB 起才 gate。详见 `docs/AUDIT-v3.9.0-B2.md`；随 v3.9.1 发布。
+
+## v3.9.0（2026-11-26）
+**主题：将 v3.8.14 宿主守卫提升为正式发布版本（Host JS heap + session 文件体量 + 全盘 pagefile）**
+
+### 发布
+
+- 以 `98a8b83`（v3.8.14）为源码基线，仅提升版本号与发布材料；不并入未选择的 B/C/D/E 审计项。
+- 正式发布三方：GitHub `v3.9.0` tag / Release、npm `@twinsearth/fang-dsh-plugin@3.9.0`、项目目录发布报告与校验和。
+- 代码能力与 v3.8.14 相同：Host heap 1024/1536/2048 MB 三级阈值并按 V8 `heap_size_limit` 65%/80%/90% 收紧；session 单文件 16/32/48 MB、合计 512/1024/2048 MB；pagefile/commit 覆盖所有活动/配置分页文件与所有卷。
+- `openMigrationReport` 仍未修，发布文案不得写成已修；真实 Windows DSH 宿主 E2E 未跑，preflight 为 `skipped:true / green:false`，不得写成门禁 GREEN。
+
+### 测试与构建
+
+- 全量回归与构建结果见 `docs/AUDIT-v3.9.0.md`；v3.8.14 的 6 项宿主守卫测试继续纳入全量。
+- 发布工具：`tools/release/build.mjs` 改为显式文件清单打包，移除 tarball 目录条目；否则 npm registry 以 HTTP 415 `invalid path: package/` 拒收。
+- v3.8.14 真机证据仍有效：TOFUTURE 页面文件在 D:、`CommitLimitOSMB=44821`、Host session 206 个合计 222.56 MB、最大单文件 60.91 MB，见 `docs/evidence/memory-probe-all-drives-2026-11-26.md`。
+
+## v3.8.14（2026-11-26）
+**主题：宿主守卫改看 Host JS heap + session 文件体量；pagefile/commit 全盘探测**
+
+### 修复
+
+- **Host JS heap 独立采样**：5s host tick 读取 `process.memoryUsage().heapUsed` 与 `v8.getHeapStatistics().heap_size_limit`；默认 1024 MB 警告、1536 MB 严重、2048 MB 紧急，且按 V8 上限 65%/80%/90% 收紧。达到严重阈值即拒绝新分身/新浏览器；连续 3 次采样达到紧急阈值才按宿主紧急处置。即使 PowerShell/CIM 内存探针失败，heap 仍继续采样。
+- **session 文件体量**：新增只读扫描 `src/lib/session-footprint.mjs`，对 Host `$DSH_HOME/sessions` 与每个任务 home 的 `sessions/`、`quarantine-sessions/` 统计 `session.v4.jsonl.zstd`；默认合计 512/1024/2048 MB、单文件 16/32/48 MB 三级阈值，60s 缓存，不读、不解压会话内容。单文件达到 48 MB 时拒绝新分身/新浏览器；客户端新增宿主压力横幅，显示 top 文件与总/单文件阈值。
+- **pagefile/commit 全盘**：`readSystemMemory()` 现在同时读 `Win32_PageFileUsage`（每个活动分页文件）、`Win32_PageFileSetting`（每个配置分页文件）、`Win32_LogicalDisk`（所有固定/可移动卷）与 `PagingFiles` 注册表；输出 `pageFileDrives`、`pageFileOffSystemDrive`、`pageFileDetails`、`pageFileUsageMB`、`volumes`。Commit 上限取 `max(OS TotalVirtualMemorySize, 物理内存 + 所有活动分页文件)`，不再可能只按 C 盘分页文件估算。
+- **`openMigrationReport` 不动**：作为独立客户端 API 问题保留原防御，不并入本次宿主 OOM 修复，也不通过重装客户端/改 asar 解释或掩盖。
+
+### 测试
+
+- 新增 `test/v3814-host-guard.test.mjs` 6/6：阈值钳制、heap 分级、session 总/单文件分级、临时 home 扫描、C+D 双分页文件映射、源码接线。
+- 全量回归见 `docs/AUDIT-v3.8.14.md`；真机 pagefile 全盘证据见 `docs/evidence/memory-probe-all-drives-2026-11-26.md`。真实 DSH 宿主内的 heap/session 实时读数仍需安装本版后跑一次（本轮只验证纯逻辑与 Windows PowerShell 探针）。
+
+## v3.8.13（2026-11-25）
+**主题：三条宿主红线收口 + 页面文件语义纠正**
+
+### 修复
+
+- **maxForks 硬拒 >1**：`Config` 上限收为 1，`apply()` 对直接配置也强制回落；`allowMultiFork` 不再提供旁路；第二次 create 返回 `quota-exceeded`。
+- **fork 总 Commit 4 GB 宿主余量**：新增 `src/lib/commit-budget.mjs`，有效上限取 `min(40% CommitLimit, CommitLimit-4096MB)`；spawn 前 fail-closed，5s 宿主 tick 与 15s 看门狗共同执行。
+- **sidecar spawn 当刻 PID**：create/restore/autostart 三处 spawn 成功即写 `pidStartedAt` + `spawn-provisional`；CIM 成功再覆盖，失败不再清空。
+- **页面文件改为 advisory**：不再因无 pagefile 强制 Safe Mode 或拒绝第一个分身；启动/解除按 Commit 余量与探测可用性判断，`memoryMinFreeMB` 默认 3000；客户端提示改为黄色建议，不阻止确认。
+- **autostart 补 `writeWatchdog()`**：避免只 persist 不刷新 watchdog。
+
+### 测试
+
+- 新增 `test/commit-budget-v3813.test.mjs` 7/7；`orchestrator` 74/74；v3.8.8 redline 10/10；v3.8.5 定向 12/12；pagefile/client-safe-mode 全通过。
+- 全量结果见 `docs/AUDIT-v3.8.13.md`；Windows DSH 宿主 E2E 与 native helper 的 browser/fork 完整编排链路仍未闭环；helper 本身的 kill-on-close + Job/进程内存上限已于 2026-11-26 Windows 11 真机三例 PASS，browser Job Object 也已用 headless Edge 真机验证 root + 13 子进程全部随 helper 退出，证据见 `docs/evidence/job-object-e2e-2026-11-26.md` 与 `docs/evidence/browser-job-e2e-2026-11-26.md`。
+
+## v3.8.12（2026-11-25）
+**主题：页面文件缺失时 Safe Mode 解除硬门**
+
+### 修复
+
+- **服务端权威解除门**：`safeModeStatus()` 返回 `reset`（`canReset`、`memoryKnown`、`pagefileMissing`、`commitFreeMB`、`detail`、`checkedAt`），UI 不再自行猜测。
+- **客户端 fail-closed**：页面文件缺失、Commit 低于 `hostCriticalFreeMB`、内存探测不可用或其他 blocker 时，复选框 disabled、确认按钮 disabled，本地直接拒绝。
+- **解除前二次探测**：`resetSafeMode()` 在释放闩锁前再 `force` 探测一次；第二次仍缺页面文件或 Commit 不足，返回 409，审计 `stage:'postcheck'`。
+- **`openMigrationReport` 分离**：该调用来自 DSH 0.2.2-rc.5 客户端/设置插件组合，不是 Fang 定义；已有 `typeof` 防御，不作为本次 OOM 根因。
+
+### 测试
+
+- Safe Mode / 页面文件定向 12/12 通过；全量 1572 / 1549 pass / 0 fail。
+
+## v3.8.11（2026-11-25）
+**主题：状态对账与 handler-threw 可观测性**
+
+### 修复
+
+- **500 不再吞原因**：`route` / `routeMethods` 的 catch 统一走 `handlerFailure()`，响应增加 `route`、`method`、`requestId`，审计增加 `detail` 与 `stack`（3000 字符截断）。
+- **fang-meta 自动修复**：`taskView` 读取任务前检查 `fang-meta.json`；无 live 进程但 meta 仍写 running/pid/port 时，按任务注册表清空并审计 `fork-meta-reconciled`。
+- **打开/恢复对账纳入 meta**：`reconcileOpenState` 同时读 meta；meta 旧端口参与占用探测，被元主运行态占用时标记 `stale-port-conflict`，不复用。
+- **暂停等待真实停止**：`pauseOtherForks` await `f.stop(id)`，浏览器关闭与进程停止分别兜底审计；清 token、同步 meta，`fork-auto-paused` 记录 `browserCloseOk/stopOk/metaSynced`。
+- **meta 写失败可见**：`syncTaskMeta` 写失败写 `fork-meta-write-failed` 审计。
+
+### 测试
+
+- 新增 meta-only、task-only 残留与 handler-threw 路由/审计测试；全量 1571 / 1548 pass / 0 fail。
+
+## v3.8.10（2026-11-25）
+**主题：严禁把宿主搞崩——十条宿主红线与独立兜底**
+
+### 安全 / 可靠性
+
+- **母体 5s 常驻采样**：`hostWatchdogTick` 不再因“没有活跃 fork/browser”提前返回，每 5s 读自身 RSS/Private 与系统 CommitFree；8 GB 警告、4 GB 严重、2 GB 紧急。
+- **紧急准入闸门**：`hostAdmissionClosed` 在 `hostEmergency` 第一步置位，再逐任务关浏览器、停 fork、隔离；`fork-commit-share`、`commit-free-emergency`、`manual-panic` 全部 `allTasks:true`；create/restore/open 立即 423。status 与 panic 保持可达。
+- **独立看门狗判卡死**：`watchdog-sidecar.mjs` 新增 `heartbeatState()`，`host-state.json` 超过 `watchdogHostStuckMs=60000` 未更新即 `host-heartbeat-stale`；与 `host-exit`、`host-pid-reused`、`host-clean-stop` 分因记录后清理。
+- **正式 flush 去猜测**：删除 `/api/session/flush`、`/api/session/save`、`/api/sessions/flush` 三个虚构端点；只保留 configured、health-capability、adapter-route，并把 `source` 写入 attempted/last/flushView。
+- **Windows Job helper 重编**：x64 82,944 bytes、arm64 54,784 bytes；x64 真机以 64/128 MB 限额启动成功，强杀 helper 后 Job 内子进程被内核回收。
+
+### 测试
+
+- 全量 1568 / 1545 pass / 0 fail / 13 skipped / 10 todo。
+- 新增 `v3810-host-redline` 12 项、`watchdog-sidecar-stuck` 3 项；相关回归 63 项。
+
+### 已知边界
+
+- arm64 helper 只做了 PE/导入表静态核对，未在 ARM64 Windows 真机执行。
+
+## v3.8.9（2026-11-25）
+**主题：不惜关闭——托管浏览器强制关闭八条措施与 2 GB / 1.5 GB / 200k / 4 GB 硬阈值**
+
+### 安全 / 可靠性
+
+- **新增 `autoClose`**：默认 `true`，命中内存或空闲条件直接关浏览器，不再二次确认；关闭只清进程，home、会话、存档保留。`autoClose=false` 可关内存/空闲自动关闭；宿主 <2 GB 的紧急处置仍生效。
+- **硬阈值**：`browserMemoryLimitMB=2048`、`browserHeapLimitMB=1536` 改为硬上限；自适应阈值只能更严，不能把 32 GB 机器放宽到 4 GB。DOM 上限 200000，宿主 CommitFree <4096 MB 触发。
+- **新增纯策略**：`src/lib/browser-auto-close.mjs` 的 `effectiveBrowserAutoCloseLimits()` / `evaluateBrowserAutoClose()`。浏览器自身超限返回 `scope:'task'`（关浏览器→停 fork→清端口/Token）；宿主低余量返回 `scope:'browser'`（只关浏览器，保留 fork/home）。CDP 采样失败不参与 heap/DOM 误判。
+- **接线**：`browserWatchdogTick()` 记录 `hostCommitFreeMB`、调用策略、写审计 `fork-browser-auto-close`（trigger/commit/heap/nodes/host free/四条硬阈值）；`/fang/api/status` 暴露 `browserAutoClose`。空闲关闭也受 `autoClose` 总开关控制。
+- **UI**：`task.memoryGuard` 时按钮显示“重新打开”，chip 显示“内存保护关闭”，并注明必须手动重开、不会自动重开；宿主 Commit 余量进入 title。
+
+### 测试
+
+- 新增 `test/v389-browser-auto-close.test.mjs` 11 项：硬阈值不被自适应放宽、2 GB/1.5 GB/200k 边界、宿主 4095 vs 4096、autoClose=false、idle 需 `turnRunning=false`、Browser.close→taskkill 顺序与 3 s 宽限、flush→close→fork stop→port/token、memoryGuard 持久化、不删 home + 手动重开、启动/5 分钟孤儿扫描、默认配置。
+
+### 边界 / 未闭环
+
+- 浏览器 watchdog 与 taskkill 仍仅 Windows；Windows 真机未跑阈值触发。
+- `native/win32/fang-job-host*.exe` 未重编，Job 内存上限不生效。
+- 宿主余量来自最近一次 host watchdog 采样，最多滞后一个周期。
+
+## v3.8.8（2026-11-25）
+**主题：三条红线：browser/fork Windows Job Object、聚合 commit 30/35/40 分级、Panic 路由与崩溃循环证据**
+
+### 安全 / 可靠性
+
+- **browser 接 Job Object**：`launchManagedBrowser()` 在 Windows 且 `browserJobObject=true` 时先启动 `fang-job-host.exe`；helper 建 Job + `KILL_ON_JOB_CLOSE`，browser 以 suspended 方式入 Job 后 resume；返回真实 PID、`helperPid`、`jobObject`。helper 缺失/启动失败/ready 超时 fail-closed，不退化裸 spawn。`task.browser` / taskView 暴露 `helperPid` / `jobObject`。
+- **聚合 commit 分级**：新增 `forkCommitWarnShare=0.3`、`forkCommitSevereShare=0.35`，保留 `forkCommitShareLimit=0.4`；`memoryWatchdogTick` 分项统计 `forkCommitMB`、`browserCommitMB`、`totalCommitMB`、`forkShare`、`processCount`、`selfRssMB`、`selfPrivateMB`。30%/35% 只告警（60 秒节流），40% 才 `hostEmergency`。`hostWatchdogTick` 改为 CommitFree <8192 warning、<4096 severe、<2048 emergency；`hostEmergencyFreeMB` 真正生效。`/fang/api/status` 返回 `hostMetrics` 与 `forkCommitPolicy`。
+- **母体真实内存**：PowerShell 探针用 `Get-Process -Id <Node PID>` 的 `WorkingSet64` / `PrivateMemorySize64` 取 RSS/Private，不再用 heap+external 近似。
+- **安装令牌 bootstrap 宿主属主准入**：`GET /fang/api/auth-token` 在回环 + 同源校验之后，新增 `src/lib/peer-owner.mjs` 把 TCP 对端映射到进程并校验其 OS 属主与 DSH 宿主一致：Windows 用 `Get-NetTCPConnection`/`netstat -ano` + `Win32_Process.GetOwner`，macOS 用 `lsof -Fpcun` 的 UID，Linux 用 `/proc/net/tcp[6]` 的 socket UID。映射不到或属主不同一律 403 `not-host-owner`，fail-closed；不再只凭回环地址发放审批/重启 token。实测 Windows（Node 宿主 + curl 对端）与 macOS（Node 宿主 + curl 对端）均通过，测试见 `test/peer-owner.test.mjs`。
+- **Panic 路由**：新增 `POST /fang/api/panic`，调用 `service.panic()`；成功 200 `{ok:true,mode:'panic'}`，失败 409。`service.panic` 使用 `allTasks:true`，隔离所有非 ARCHIVED 任务并进入 safe mode。
+- **崩溃证据与 10 分钟循环**：`host-crashes.json` 只保留 10 分钟 `recent`；完整历史追加 `host-crashes.jsonl`，字段含 `commitFreeMB/selfRssMB/selfPrivateMB/forkCommitMB/browserCommitMB/totalCommitMB/processCount`。`host-state.json` 每 15 秒 heartbeat 写 `lastMetrics`；clean 退出不被 heartbeat 回写为 unclean。
+- **maxForks 默认 1**：`allowMultiFork=false` 时 `effectiveMaxForks()` 强制 1，接入配额、status、`maxConcurrentForks`；forker DEFAULTS/Schema 同步，不能只改 `maxForks` 绕过。
+- **sidecar 启动即见 PID**：`createTask` 在 `await f.spawn()` 期间每 200ms 轮询 `f.status`；拿到 PID 立即同步 `task.pid/port`、`syncTaskMeta`、`persist`、`writeWatchdog`、`lowerProcessPriority`。forker spawn 后立即写 `fork-meta` PID；`writeWatchdog` 接受任何非 ARCHIVED 且 `pid>0` 的 fork。
+
+### 测试
+
+- 新增 `test/peer-owner.test.mjs` 6 项：netstat/lsof/proc 解析、缺失 socket/对端 fail-closed、bootstrap 403/200。
+- 新增 `test/v388-redlines.test.mjs` 10 项：Config 默认、helper 内存参数、browser helper 缺失 fail-closed、browser 接 Job helper、orchestrator 路由/阈值/崩溃日志/sidecar、`host-crashes.json` 10 分钟清理 + JSONL 指标、真实 `POST /fang/api/panic` 200、native 源码内存限制、母体 RSS/Private 来源。
+
+### 边界 / 未闭环
+
+- `native/win32/fang-job-host*.exe` 仍是旧二进制；kill-on-close 可用，但 Job 内存上限需 Windows CI/真机重编后生效。
+- browser Job Object 无 Windows 真机启动测试；只有 helper 缺失 fail-closed 与静态/纯函数测试。
+- `lastHostMetrics` 最多滞后 15 秒；硬杀时 JSONL 为最后一次 heartbeat 快照。
+- `host-crashes.json` 超过 10 分钟记录只在 JSONL。
+- V3.8.4 的 `/fang/api/decisions/ai Failed to fetch` 不能仅凭日志断定为路由缺失；需目标机确认宿主/端口可达性。
+- 未 commit/push/tag/publish；发布动作需用户明确确认。
+
+## v3.8.7（2026-11-25）
+**主题：按纠偏收口“防止分身 Web 端崩溃”的 P0/P1（健康阈值、真实 flush、pagefile 单活跃、崩溃退避、关闭原因）**
+
+### 安全 / 可靠性
+
+- **健康预检收紧**：`forkHealthMaxSessionMB` 64→**20**、`forkHealthMaxEvents` 50000→**20000**（严格按“> 20MB / > 20000 事件”拒绝）；`probeForkHealth` 记录端口响应 `latencyMs`；打开前健康结果写 `browser-health.jsonl`，含 adapter/session/http/flush 证据。
+- **无 pagefile 强制单活跃**：新增 `decidePagefileBootPolicy()`；缺失 pagefile 且 Commit 仍高于 `hostCriticalFreeMB` 时不再全停 Safe Mode，而是 `singleForkOnly=true`，启动闸门只清理 pagefile-only Safe Mode 闩锁，保留 crash-loop 等其他闩锁。`/fang/api/status` 顶层与 `pagefilePolicy` 均返回 `pageFileMB/hasPageFile`；`maxOpenForkBrowsers` 在 `hasPageFile=false` 时硬限 1；前端红色 banner 改为“未启用页面文件，已强制单分身”。
+- **正式 flush 先核实再调用**：不新造 DSH HTTP 端点。`flushForkSession()` 在 **3s 总预算**内依次实测配置路径、`/fang/api/health` 通告的 `flush.path`、推导的 `/<prefix>/adapter/flush-session`，再回退 `/api/session/flush`、`/api/session/save`、`/api/sessions/flush`；只有服务端显式 `saved:true` 才算落盘。全部 404/405/超时返回 `code:'flush-unsupported'` 并写“未保存强杀”警告，不假装保存。
+- **浏览器崩溃记录与退避**：`child.on('exit')` 记录 `rawCode/unsignedCode/hex/signal/at/kind/oom`、最后 CDP/PID 树；新增 `browser-crashes.jsonl`（`{taskId,pid,code,oom,lastMetrics,pids,...}`）；同一 task 在 10 分钟内 2 次崩溃写 `quarantined.reason='browser-crash-loop'` 并停 fork。正常 code 0 退出不算崩溃。
+- **单 app 标签强制**：CDP `/json` 只保留 1 个 `type=page`；启动后与 watchdog 周期执行；即使 `browserSingleAppWindow=false`，无 pagefile 时也强制单标签。
+- **关闭原因分类**：新增 `classifyCloseReason()`，把原始原因归一为 `user / idle / browser-oom / dom-limit / host-panic / crash-loop`；`closeReason`、`browserClosed.reasonKind`、`memoryGuard.reasonKind` 持久化；任务卡显示“上次崩溃于 OOM/exit 0x…”。
+
+### 边界 / 未闭环
+
+- 缺失 pagefile 且 Commit 余量低于 `hostCriticalFreeMB` 时仍进入 Safe Mode（避免连第一个分身都直接打爆 Commit）；这是“单活跃”之外的安全兜底，不是正常态。
+- 真实 DSH Windows 宿主的 fork `/api/health` 是否通告 `flush.path`、以及 `/fang/adapter/flush-session` 的 3s 端到端落盘，仍只有单测/纯函数覆盖；需 Windows 自托管环境重跑 preflight/e2e。
+- 官方 DSH Web client 的 session 事件全量渲染未改；4 万条 session 的 renderer 内存根因仍在。
+- `native/win32/fang-job-host*.exe` 仍是旧二进制，Job Object 内存上限需 Windows CI/真机 rebuild 后生效。
+- 未 commit/push/tag/publish；发布动作需用户明确确认。
+
+## v3.8.6（2026-11-25）
+**主题：分身 Web 端防崩溃 8 项措施落地（在 v3.8.5 基础上补代码，不重复计算已有能力）**
+
+### 安全 / 可靠性
+
+- **启动前 CommitFree 检查**：核对 `memoryMinFreeMB=6144`（6GB），不是 4GB；`hostWarnFreeMB=8192`、`hostCriticalFreeMB=4096`、`hostEmergencyFreeMB=2048` 保持不变。该项为 v3.8.5 已有能力，本轮未改阈值。
+- **无 pagefile 证据与单分身 gate**：Windows 探针增加注册表 `PagingFiles`、`AutomaticManagedPagefile`；新增 `pagingFilesEmpty`、`commitLimitNearRam`、`pagefileMissing`。`PagingFiles={}`、`CommitLimit <= 物理内存 × 1.1`、或 `Win32_PageFileUsage` 无分配任一命中即视为缺页文件。新增 `evaluatePagefileSingleFork()`：无 pagefile 时 `activeForks=0` 允许一个、`activeForks>=1` 返回 `pagefile-single-fork`；`memoryGate` 拒绝第二个并写 `fork-pagefile-single-fork-refused` 审计。
+- **分身打开前健康检查**：新增 `src/lib/fork-health.mjs`。`inspectForkSessionHealth()` 扫描 fork home 的 `sessions/**`，流式 zstd 解压统计最大会话事件数，超预算立即销毁流；`probeForkHealth()` 默认请求 `/fang/api/health`，404 回退 `/api/health`。`launchTaskBrowser()` 在真正新开浏览器前检查 `task.adapter.ok`、单会话 64MB/50000 事件预算、fork HTTP health；失败返回 `fork-health-*` 并写 `fork-open-health-refused` 审计，不打开浏览器。新增 `GET /fang/api/health`，响应含 `ok/role/version/pid/uptimeMs/session/adapter`。元主 runtime browser 与已存活浏览器的复用不走该 gate。
+- **浏览器崩溃日志**：托管浏览器保留 `--enable-logging --log-file --enable-crash-reporter --crash-dumps-dir`；`launchManagedBrowser` 新增 `onExit`，把 exit code/signal 归一化后交给 orchestrator。
+- **10 分钟 2 次崩溃闩锁**：`fork-supervisor.evaluateCrashLoop()` 默认 `crashWindowMs=600000`、`crashThreshold=2`；forker 在非预期退出时维护 `crashTimes`，窗口内达到 2 次即写 `quarantined={reason:'crash-loop',...}`、不进入自动重开，并发 `fang/fork-crashed` / `fang/fork-restart-failed`。`publicFork` 与 `fork-meta` 持久化 `crashTimes/quarantined`；用户手动 restore 会清除隔离并重置 `crashTimes`。
+- **浏览器单 app 窗口**：`selectExtraPageTargets()` / `enforceSinglePageTarget()` 通过 CDP `/json` 只保留一个 app page，关闭多余 page（忽略 devtools/extension）；启动后立即执行一次，`browserWatchdogTick` 每轮再执行，关闭数量写 `fork-browser-extra-pages-closed` 审计。
+- **关闭前 flush + 3s 强杀**：沿用已有 `gracefulBrowserCloseMs=3000`、`forkFlushPath=/fang/adapter/flush-session`；`closeTaskBrowser` 先 `flushForkSession`，再页面 flush，再 `closeManagedBrowser` 3s 强杀。本轮未改代码，只补回归核对。
+- **崩溃根因记录**：`recordBrowserExit()` 记录 `exit.code/unsignedCode/hex/signal/kind/oom/source/intentional`、最后 CDP `nodes/heapMB/documents/listeners/layoutCount/visibility`、PID 树 `pids/count/workingSetMB/commitMB`；写入 `browser-events.jsonl`，非主动关闭的退出另写 `memory-samples.jsonl`（`kind:'browser-exit'`）。`0xE0000008` 分类为 `oom`，写 `fork-browser-exit-oom` 审计；watchdog 发现 PID 已死但未收到 exit 事件时补写 `source:'watchdog-pid-dead'`。
+
+### 边界 / 未闭环
+
+- 无 pagefile 时启动预检仍沿用 v3.8.4 的 **Safe Mode 硬门禁**：Safe Mode 会阻止所有创建/打开/自动恢复，单分身 gate 在 Safe Mode 下不会实际放行第一个。因此“允许一个、禁止第二个”与当前更严格的“先全停、启用 pagefile 再开”存在语义差异，未擅自放宽。
+- `/fang/api/health` 与根 `/api/health` 的别名、单 app 窗口、崩溃闩锁、健康预检均只有纯函数/单测覆盖，尚未在真实 Windows DSH 宿主做端到端验证。
+- 官方 DSH Web client 的 session 事件全量渲染未改；4 万条 session 的 renderer 内存根因仍在。
+- `native/win32/fang-job-host*.exe` 仍是旧二进制，Job Object 内存上限需 Windows CI/真机 rebuild 后生效。
+- 未 commit/push/tag/publish；发布动作需用户明确确认。
+
+## v3.8.5（2026-11-25）
+**主题：闭环子集：CDP 15s、母体面板懒渲染、统一缓存上限、隐藏暂停实验开关、Job Object 内存上限**
+
+### 安全 / 可靠性
+
+- **CDP 精确采样**：`browserCdpSampleIntervalMs` 默认 45000→15000；沿用 `Performance.getMetrics` / `Memory.getDOMCounters` / `Runtime.getHeapUsage`，`JSHeapUsedSize`、Nodes、Documents、LayoutCount、listeners、visibility 全部进入采样结果；`browserHeapLimitMB=1536` 超限继续走 `quarantineTask`。
+- **母体面板懒渲染**：新增 `S.activeTaskId`；只有 active task 渲染完整 `renderForkCard`，其他任务渲染 `renderForkSummary`（标题/健康状态/状态胶囊）；`renderForkPanel` 不再对所有任务预热 `loadForkSessions`，切换任务才加载该任务 session/附件/日志。
+- **统一客户端缓存上限**：`CACHE_LIMITS` 统一任务 200、母体会话 200、fork session 缓存 16 个任务/每任务 80 条、日志 64KB、预览 240 字符；`archiveTask`/`deleteArchive` 成功即 `releaseTaskCache()`，释放 `forkSessions`、展开状态与 active 指针。
+- **隐藏暂停实验开关**：新增 `pauseHiddenTab=false` 默认关闭；开启后 hidden→CDP `Page.setWebLifecycleState=frozen`，visible→`active`，失败 60s 冷却重试；未完成真机“恢复可见→可输入”验证前不默认开启。
+- **Job Object 内存兜底**：helper 新增 `--job-process-memory-mb` / `--job-memory-mb`，设置 `JOB_OBJECT_LIMIT_PROCESS_MEMORY` / `JOB_OBJECT_LIMIT_JOB_MEMORY`；forker 新增 `jobProcessMemoryMB=2048`、`jobTotalMemoryMB=4096` 配置并传入 helper。
+- **回归**：新增 `test/v385-closures.test.mjs`；`client-layout-dom.test.mjs` 新增“只有 active task 完整渲染、切换后仍只有一张完整卡”的 DOM 用例。
+
+### 边界 / 未闭环
+
+- 官方 DSH Web client 的 session 事件全量渲染没有改；`session-bridge` 只有 `limit`，不能替代官方客户端分页/懒加载。4 万条 session 的 renderer 内存根因仍在。
+- 隐藏暂停只做到实验开关，未在真实 Windows Edge/Chrome + DSH fork 页面完成恢复可见验证，因此默认关闭。
+- Job Object C 源码与参数已改，但 macOS 本机没有 Windows 工具链，未重编译 `fang-job-host*.exe`；现有 exe 仍是旧二进制，需 Windows CI/真机 rebuild 后才生效。
+- `/fang/api/panic` 路由、`maxForks=8`、母体 RSS/Private 连续采样不在本版范围。
+- 真实 Windows DSH 宿主的 `/fang/adapter/flush-session` 3s 端到端落盘、`browser-health.jsonl` 真机采样未跑，需在 Windows 自托管环境补 `preflight` / `e2e`。
+- 无 pagefile 且 Commit 低于 `hostCriticalFreeMB` 时仍进入 Safe Mode；这是防止第一个分身打爆 Commit 的安全兜底，不放宽。
+- `dist/manifest.json` 的 `preflight` 仍是旧 3.8.5 红色结果（`pass=-1` / `fail=-1`）；构建走 `--skip-preflight`，不能宣称发布门禁通过。
+- 未 commit/push/tag/publish；发布动作需用户明确确认。
+
 ## v3.8.4（2026-11-25）
 **主题：页面文件硬门禁 + 启动前 Safe Mode 预检 + 迁移报告 API 防护**
 

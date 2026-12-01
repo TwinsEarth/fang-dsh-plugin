@@ -1,0 +1,22 @@
+[Unit]
+Description=Fang install lease counter
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/fang-lease
+Environment=FANG_LEASE_DB=/opt/fang-lease/data/lease.sqlite3
+Environment=FANG_LEASE_BIND=0.0.0.0
+Environment=FANG_LEASE_PORT=38080
+ExecStart=/usr/bin/python3 /opt/fang-lease/server.py
+Restart=always
+RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/opt/fang-lease/data
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

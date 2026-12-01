@@ -3,10 +3,36 @@
 // 用法：node tools/release/build.mjs [--skip-preflight]
 import fs from 'node:fs'
 import path from 'node:path'
+import zlib from 'node:zlib'
 import { ROOT, readJson, versionOf, run, sha256File, selectFilesFromManifest, PUBLISH_NAME, PUBLISH_BASENAME } from './lib.mjs'
 
 const args = process.argv.slice(2)
 const skipPreflight = args.includes('--skip-preflight')
+if (skipPreflight) console.warn('preflight: SKIPPED — manifest will record skipped, not GREEN')
+
+// npm/DSH 会按真实 tar 成员解包；macOS bsdtar 在 -t 时会隐藏 AppleDouble 元数据，
+// 因此不能用 `tar -tzf` 做发布门禁。这里直接读 gzip 后的 tar 头，跳过 PAX/GNU
+// 扩展头，得到与 npm 安装器一致的成员列表。
+function readTarEntries(tarball) {
+  const buf = zlib.gunzipSync(fs.readFileSync(tarball))
+  const out = []
+  let off = 0
+  while (off + 512 <= buf.length) {
+    const header = buf.subarray(off, off + 512)
+    if (header.every((b) => b === 0)) break
+    const type = String.fromCharCode(header[156] || 48)
+    const sizeText = header.subarray(124, 136).toString('ascii').replace(/\0.*$/, '').trim()
+    const size = parseInt(sizeText || '0', 8) || 0
+    let name = header.subarray(0, 100).toString('utf8').replace(/\0.*$/, '')
+    const prefix = header.subarray(345, 500).toString('utf8').replace(/\0.*$/, '')
+    if (prefix) name = `${prefix}/${name}`
+    // x/g: PAX 扩展头；L/K: GNU long name/link；它们不是包文件。
+    if (!['x', 'g', 'L', 'K'].includes(type) && name && name !== 'package/') out.push(name)
+    off += 512 + Math.ceil(size / 512) * 512
+  }
+  return out
+}
+
 const version = versionOf()
 const pkg = readJson('package.json')
 // 构建前清掉同版本旧产物与校验和，避免 preflight 校验到过期 sidecar
@@ -15,7 +41,7 @@ fs.rmSync(tarballPath, { force: true })
 fs.rmSync(`${tarballPath}.sha256`, { force: true })
 
 if (!skipPreflight) {
-  const pre = run(process.execPath, ['tools/release/preflight.mjs', '--json', '--e2e'], { timeoutMs: 900000 })
+  const pre = run(process.execPath, ['tools/release/preflight.mjs', '--json', '--e2e'], { timeoutMs: 2400000 })
   if (pre.status !== 0) {
     console.error('FAIL preflight is not GREEN:\n' + (pre.stderr || pre.stdout).slice(-2000))
     process.exit(pre.status ?? 1)
@@ -66,23 +92,36 @@ const stagedPkg = {
   bin: { fangctl: './tools/fangctl.mjs' },
   dsh: stagedDsh,
   files: undefined,
-  scripts: { test: pkg.scripts?.test ?? 'node --test --test-concurrency=1 "test/*.test.mjs"' },
+  scripts: {
+    test: pkg.scripts?.test ?? 'node --test --test-concurrency=1 "test/*.test.mjs"',
+    ...(pkg.scripts?.prepack ? { prepack: pkg.scripts.prepack } : {}),
+  },
 }
 fs.writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify(stagedPkg, null, 2) + '\n', 'utf8')
 
 const tarball = tarballPath
 fs.rmSync(tarball, { force: true })
-const tgz = run('tar', ['-czf', tarball, '-C', stage, 'package'])
+// npm registry rejects tar directory entries with HTTP 415 "invalid path: package/".
+// Pass an explicit file list instead of the directory so the tarball contains files only.
+const tarFileList = path.join(stage, '.tar-files.txt')
+fs.writeFileSync(tarFileList, files.map((rel) => `package/${rel}`).join('\n') + '\n', 'utf8')
+const tgz = run('tar', ['-czf', tarball, '-C', stage, '-T', tarFileList], { env: { COPYFILE_DISABLE: '1' } })
+fs.rmSync(tarFileList, { force: true })
 if (tgz.status !== 0) { console.error('FAIL tar: ' + (tgz.stderr || tgz.stdout)); process.exit(1) }
-const listing = run('tar', ['-tzf', tarball])
-const entries = listing.stdout.split(/\r?\n/).filter(Boolean)
-const fileEntries = entries.filter((e) => !e.endsWith('/') && e.endsWith('/') === false)
+const entries = readTarEntries(tarball)
 if (!entries.includes('package/package.json')) { console.error('FAIL tarball missing package/package.json'); process.exit(1) }
 if (entries.some((e) => e.startsWith('package/dist/') || e.startsWith('package/node_modules/'))) {
   console.error('FAIL tarball contains dist/ or node_modules/')
   process.exit(1)
 }
+if (entries.some((e) => /(^|\/)\._|(^|\/)\.DS_Store$/.test(e))) {
+  console.error('FAIL tarball contains macOS AppleDouble / Finder sidecars')
+  process.exit(1)
+}
 
+const preflightRecord = skipPreflight
+  ? { green: false, skipped: true, reason: '--skip-preflight', at: new Date().toISOString() }
+  : (fs.existsSync(path.join(ROOT, 'dist', 'preflight.json')) ? readJson('dist/preflight.json') : null)
 const manifest = {
   name: PUBLISH_NAME,
   version,
@@ -94,7 +133,7 @@ const manifest = {
   entries: entries.length,
   files: entries.filter((e) => e !== 'package/' && !e.endsWith('/')),
   stagedPackageJson: stagedPkg,
-  preflight: fs.existsSync(path.join(ROOT, 'dist', 'preflight.json')) ? readJson('dist/preflight.json') : null,
+  preflight: preflightRecord,
 }
 fs.writeFileSync(path.join(ROOT, 'dist', 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8')
 // 发布物校验和：与 tarball 同目录、内容 `<sha256>  <basename>`
