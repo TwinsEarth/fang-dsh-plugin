@@ -7,6 +7,14 @@
 
 # 瓮城：DSH 的第一台虚拟机！
 
+## 安装
+
+```bash
+dsh plugin --profile web add @twinsearth/fang-dsh-plugin
+```
+
+安装后重启 DSH 宿主，刷新页面即可看到「瓮城」入口。npm 包名：`@twinsearth/fang-dsh-plugin`。
+
 > 当前发布线：**v3.10.4**（2026-11-30，Host CDP 空值防崩溃与分身会话体积 MB 显示版：CDP 目标列表不可用时采样、flush 与生命周期入口安全降级，不再读取 `null.length` 打穿 Host；分身会话 API 返回压缩日志真实字节数，面板固定以 MB 显示。v3.10.3 的顶部通知单槽与分身看护单行保持不变。升级前先读
 > [v3.8.2 数据根迁移](#升级到-v382数据根迁移必读) 与 [安装/升级向导](docs/INSTALL.md)。
 
