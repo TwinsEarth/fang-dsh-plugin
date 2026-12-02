@@ -226,6 +226,72 @@ export function makeJunction(target, linkPath) {
 }
 
 /**
+ * Turn a linked directory into a real directory without writing through the link.
+ * `preserveEntries` re-links child directories and copies plain files, so callers can
+ * then prune selected entries without touching the shared target (EB-38: a runtime
+ * profile's `@deepseek-ai` points at a merged template; deleting a package through that
+ * link would delete it for every other profile).
+ * @param {string} dirPath Directory path that may be a symlink/junction.
+ * @param {{preserveEntries?:boolean}} [options]
+ * @returns {{ok:boolean, changed?:boolean, created?:boolean, detached?:boolean, real?:boolean, preserved?:number, failed?:string[], error?:string, detail?:string}}
+ */
+export function materializeDirectoryLink(dirPath, { preserveEntries = true } = {}) {
+  const lexical = path.resolve(String(dirPath ?? ''))
+  let stat
+  try { stat = fs.lstatSync(lexical, { throwIfNoEntry: false }) } catch (error) {
+    return { ok: false, error: 'unreadable', detail: String(error?.message ?? error) }
+  }
+  if (!stat) {
+    ensureDir(lexical)
+    return { ok: true, changed: true, created: true }
+  }
+  if (!stat.isSymbolicLink()) return { ok: true, changed: false, real: true }
+  let target = ''
+  let entries = []
+  if (preserveEntries) {
+    try {
+      target = fs.realpathSync(lexical)
+      entries = fs.readdirSync(lexical, { withFileTypes: true })
+    } catch (error) {
+      return { ok: false, error: 'unreadable-link', detail: String(error?.message ?? error) }
+    }
+  }
+  try {
+    fs.unlinkSync(lexical)
+  } catch (error) {
+    if (process.platform !== 'win32') {
+      return { ok: false, error: 'unlink-failed', detail: String(error?.message ?? error) }
+    }
+    try { fs.rmdirSync(lexical) } catch (fallbackError) {
+      return { ok: false, error: 'unlink-failed', detail: String(fallbackError?.message ?? fallbackError) }
+    }
+  }
+  try { fs.mkdirSync(lexical, { recursive: true }) } catch (error) {
+    return { ok: false, error: 'mkdir-failed', detail: String(error?.message ?? error) }
+  }
+  let preserved = 0
+  const failed = []
+  for (const entry of entries) {
+    const from = path.join(target, entry.name)
+    const to = path.join(lexical, entry.name)
+    try {
+      const fromStat = fs.statSync(from)
+      if (fromStat.isDirectory()) {
+        fs.symlinkSync(path.resolve(from), to, process.platform === 'win32' ? 'junction' : 'dir')
+      } else if (fromStat.isFile()) {
+        fs.copyFileSync(from, to)
+      } else {
+        continue
+      }
+      preserved += 1
+    } catch {
+      failed.push(entry.name)
+    }
+  }
+  return { ok: true, changed: true, detached: true, preserved, failed }
+}
+
+/**
  * Replace `dest` with a real directory that mirrors `source`'s top-level entries:
  * directories become junctions to their real targets, plain root files are copied.
  * Package contents are never copied, so the module tree stays shared — but every

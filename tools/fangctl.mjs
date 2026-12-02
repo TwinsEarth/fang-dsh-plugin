@@ -24,7 +24,7 @@ import {
 } from '../src/kernel/index.mjs'
 import { readRestartStatus, clearCrashLoopSafeMode } from '../src/lib/restart-contract.mjs'
 import { findAppleDouble, quarantineAppleDouble } from './release/clean-apple-double.mjs'
-import { findAliasStubs, inspectSubagentCompat } from './release/profile-diagnostics.mjs'
+import { findAliasStubs, inspectStockCoreSkew, inspectSubagentCompat } from './release/profile-diagnostics.mjs'
 
 function parseArgs(argv) {
   const args = { _: [] }
@@ -439,6 +439,12 @@ function cmdDoctor(layout) {
     subagent.ok
       ? subagent.detail
       : `${subagent.detail}${subagent.upgrade ? `；升级命令：${subagent.upgrade}` : ''}`,
+  )
+  const coreSkew = inspectStockCoreSkew(profileDir, { cliPath: process.env.DSH_CLI_PATH ?? '' })
+  check(
+    'core-skew',
+    coreSkew.ok,
+    coreSkew.detail,
   )
   // Bundle rows do not live in cordis.patch.yml: a bundle is listed in the profile
   // package.json (dsh.profile.bundles) and contributes its own patch layer.

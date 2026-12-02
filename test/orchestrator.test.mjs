@@ -1295,6 +1295,7 @@ test('orchestrator: 打开元主必须带着 homeDir/profile 调 spawn（回归�
     assert.ok(lastSpawn, '必须调用 spawn')
     assert.ok(String(lastSpawn.homeDir ?? '').length > 0, 'spawn 必须显式带 homeDir')
     assert.equal(lastSpawn.profile, 'essence-runtime')
+    assert.equal(lastSpawn.resetCrashLoop, true, '显式启动必须复位 crash-loop 闩锁（EB-40）')
     assert.equal(started.sandboxHome, lastSpawn.homeDir)
     const running = mirror.listEssences().essences.find((item) => item.id === essence.id)
     assert.equal(running.runtime.running, true, '运行中必须暴露 runtime.running=true（用于显示「停止」）')

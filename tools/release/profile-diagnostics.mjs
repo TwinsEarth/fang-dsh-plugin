@@ -6,6 +6,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import { resolveDshVersion } from '../../src/lib/profile-compat.mjs'
+import { scanStockCoreScope } from '../../src/lib/stock-core.mjs'
+
 export const ALIAS_STUB_VERSION = '0.0.0-fang-alias'
 export const KNOWN_SUBAGENT_MISMATCH = Object.freeze({
   '0.2.1-rc.5': '0.2.2-rc.5',
@@ -106,5 +109,42 @@ export function inspectSubagentCompat(profileDir) {
     toolVersion,
     providers,
     detail: `核心 ${coreVersion || '(unknown)'} / tool-subagent ${toolVersion || '(none)'} 同代`,
+  }
+}
+
+/**
+ * Read-only stock core-generation check (v3.12.0/EB-38). A profile may carry
+ * `@deepseek-ai/dsh-*` packages from an older generation; those shadow app.asar and
+ * disable required core rows. This reports the mismatch; it never prunes.
+ * @param {string} profileDir Profile directory.
+ * @param {{cliPath?:string, hostVersion?:string, env?:NodeJS.ProcessEnv}} [options]
+ * @returns {{ok:boolean, code:string, hostVersion:string, stale:Array<object>, detail:string, error?:string}}
+ */
+export function inspectStockCoreSkew(profileDir, { cliPath = '', hostVersion = '', env = process.env } = {}) {
+  const host = String(hostVersion ?? '').trim()
+    || resolveDshVersion({ roots: [], cliPath, env })
+  if (!host) {
+    return {
+      ok: true,
+      code: 'not-inspectable',
+      hostVersion: '',
+      stale: [],
+      detail: '未能从 DSH_VERSION / app.asar / CLI 解析宿主核心版本；跳过 core-skew 判定',
+    }
+  }
+  const scan = scanStockCoreScope(profileDir, { hostVersion: host })
+  if (scan.ok !== true) {
+    return { ok: true, code: 'no-stock-scope', hostVersion: host, stale: [], detail: '无 @deepseek-ai scope，走 app.asar 解析' }
+  }
+  const stale = scan.stale
+  if (stale.length === 0) {
+    return { ok: true, code: 'compatible', hostVersion: host, stale, detail: `@deepseek-ai 与宿主 ${host} 同代` }
+  }
+  return {
+    ok: false,
+    code: 'core-generation-mismatch',
+    hostVersion: host,
+    stale,
+    detail: `${stale.length} 个旧代核心包覆盖 app.asar：${stale.slice(0, 8).map((pkg) => `${pkg.short}@${pkg.version}`).join(', ')}${stale.length > 8 ? '…' : ''}；stock 启动会自动物化 scope 并逐出`,
   }
 }

@@ -1,3 +1,38 @@
+## v3.12.0（2026-12-02）
+**主题：修复元主 Web 启动失败：运行态旧核心覆盖 app.asar、宿主版本解析为空、显式启动不复位 crash-loop**
+
+### 修复
+- **stock spawn 前逐出旧核心**：新增 `src/lib/stock-core.mjs`。`@deepseek-ai` scope 是指向共享模板的 symlink（POSIX）或 Junction（Windows）时，`materializeDirectoryLink()` 先断链物化成 fork 自己的真实目录，再逐出与宿主版本不一致的 29 个核心包；保留 `dsh-subagent-claude-code`、`dsh-subagent-codex` 两个本地 provider。被逐出的链接只删 fork 自己的链接，真实目录移入 `<profile>/.fang-core-archive/<timestamp>/` 并写 `removed.json`，可回滚。
+- **宿主版本必须来自安装**：`resolveDshVersion()` 增加 `cliPath` / `env`，覆盖 `process.resourcesPath/app.asar/dsh/node_modules`、`DSH_RESOURCES_PATH`、`DSH_APP_ROOT` 与 CLI 路径推导，并用 `createRequire(cliPath).resolve('@deepseek-ai/dsh/package.json')` 兜底。`forker.spawn()` 的 stock 分支单独求宿主版本；profile 本地旧 `@deepseek-ai/dsh` 不再“自证同代”而跳过清理。
+- **显式启动复位 crash-loop**：`startEssenceRuntime()` 调 `f.spawn()` 时新增 `resetCrashLoop: true`；用户显式点“启动元主 Web”会清掉该 fork 的 `crashTimes/crashCount/quarantined`，只给一次干净启动机会。自动重启仍走原退避策略。
+- **运行态 pnpm 不再自动装回旧 peer**：`ensureEssenceRuntimePnpmConfig()` 增加 `autoInstallPeers: false`；只影响运行态 profile，不改母体供应链策略。
+- **只读核心代际诊断**：`profile-diagnostics.mjs` 新增 `inspectStockCoreSkew()`；`fangctl doctor` 增加 `core-skew`。无法解析宿主版本时返回 `not-inspectable` 且 `ok:true`，CLI 场景不误报。
+
+### 测试
+- `test/stock-core.test.mjs`（新增）：5/5 pass；覆盖 linked scope 物化逐出、同代保留、真实旧目录归档、无宿主版本不变更、provider 不误判。
+- `test/profile-compat.test.mjs`：9/9 pass；新增 app.asar / CLI 路径版本解析。
+- `test/profile-diagnostics.test.mjs`：6/6 pass；新增 `inspectStockCoreSkew`。
+- `test/forker.test.mjs`：30/30 pass。
+- `test/orchestrator.test.mjs`：`startEssenceRuntime` 定向 1/1 pass，断言 `resetCrashLoop === true`。
+- `docs/ERROR-BOOK.md`：新增 EB-38（旧核覆盖 app.asar）、EB-39（app.asar 版本解析为空）、EB-40（显式启动不复位 crash-loop）。
+
+### 门禁（发布前必填，来自 dist/preflight.json）
+- tests: pass=1698 fail=0 skip=3（813.8s）
+- e2e: 126/126（111.1s）
+- routes: 130（allowlist findings=0） / crash-safety: 10/10
+- build: `dsh-fang-3.12.0.tgz` 982989 bytes / 214 entries / sha256 `bbd1dfb6…df25b`
+- preflight: GREEN
+
+### 边界（本版明确不做的事）
+- 不修改 Mac 现场 profile、不热加载 DSH；现场恢复需用户另行明确授权。
+- 不自动升级 `dsh-subagent-claude-code` / `dsh-subagent-codex` 0.2.1 provider；只保留。
+- 不自动重写运行态/merged 模板的历史 `pnpm-lock.yaml`。
+- 不改变加速核 3.5.0 包内容、1 GiB 体积门禁与 fail-closed 语义。
+
+### 回滚锚点
+- 升级前快照/上一代目录：active-v3.12.0-pre（母体）；merged-v3.12.0-pre（原身）；plugin-snapshot-<ts>（插件层）
+- 上一稳定发布：v3.11.3（npm / GitHub tag / Release 均保留）
+
 ## v3.11.3（2026-12-01）
 **主题：修复加速内核替身包穿透母 profile：断链物化、stock 清理、default 导出**
 

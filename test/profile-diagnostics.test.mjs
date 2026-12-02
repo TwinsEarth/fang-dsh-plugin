@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { ALIAS_STUB_VERSION, findAliasStubs, inspectSubagentCompat } from '../tools/release/profile-diagnostics.mjs'
+import { ALIAS_STUB_VERSION, findAliasStubs, inspectStockCoreSkew, inspectSubagentCompat } from '../tools/release/profile-diagnostics.mjs'
 
 function write(file, text = 'x') {
   fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -88,4 +88,17 @@ test('inspectSubagentCompat stays quiet when subagent packages are absent', () =
   const out = inspectSubagentCompat(dir)
   assert.equal(out.ok, true)
   assert.equal(out.code, 'not-installed')
+})
+
+test('inspectStockCoreSkew reports old core but excludes local subagent providers', () => {
+  const dir = profile()
+  pkgAt(dir, '@deepseek-ai/dsh-tools', '0.2.1-rc.5')
+  pkgAt(dir, '@deepseek-ai/dsh-subagent-claude-code', '0.2.1-rc.5')
+  const out = inspectStockCoreSkew(dir, { hostVersion: '0.2.2-rc.5' })
+  assert.equal(out.ok, false)
+  assert.equal(out.code, 'core-generation-mismatch')
+  assert.deepEqual(out.stale.map((item) => item.short), ['dsh-tools'])
+  const same = inspectStockCoreSkew(dir, { hostVersion: '0.2.1-rc.5' })
+  assert.equal(same.ok, true)
+  assert.equal(same.code, 'compatible')
 })

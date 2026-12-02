@@ -66,6 +66,7 @@ import { runMainGate, formatGateFailure } from '../lib/main-gate.mjs'
 import { matchesProcessIdentity } from '../lib/process-identity.mjs'
 import { DEFAULT_FORK_SEED, applyForkSeedToProfile } from '../lib/fork-seed.mjs'
 import { loadAcceleratedKnownEventTypes, normalizeCoreMode, pruneAliasStubs, sanitizeAcceleratedForkSessions, writeAcceleratedForkProfile } from '../lib/accelerated-fork.mjs'
+import { pruneStockCoreModules } from '../lib/stock-core.mjs'
 import { OFFICIAL_EXPERIMENTAL_BUNDLES, NODE_COMPAT_BUNDLE, parsePatchEntries, serializePatchEntries } from '../lib/essence.mjs'
 import { DEEPSEEK_SCOPE, DSH_SCOPES, TWINSEARTH_SCOPE, engineRangeOf, normalizeProfilePackage, packageBasename, packageScope, resolveCoreScope, resolveDshVersion, resolveInstalledPackage, satisfiesDshRange, scopeVariant } from '../lib/profile-compat.mjs'
 import { accelNodeModulesRoot, acceleratedCoreInfo, installAcceleratedCore, resolveAcceleratedCore } from '../lib/accelerated-install.mjs'
@@ -1531,6 +1532,7 @@ export function apply(ctx, config) {
       lastError: rec.lastError ?? null, startedAt: rec.startedAt ?? null,
       exitedAt: rec.exitedAt ?? null, restartScheduledAt: rec.restartScheduledAt ?? null,
       jobObject: jobObjectSummary(rec.jobObject),
+      stockCore: rec.stockCore ?? null,
       ...overrides,
     })
   }
@@ -1726,6 +1728,10 @@ function applyForkExperimentalSurface(profileDir, { roots = [], coreScope = DEFA
     // the fork is rejected by the provider (w2m offline shim → invalid tool schema).
     // Accelerated forks own a hand-built node_modules (fang + child junctions); the stock
     // mirror repair would point them back at the official installation, so skip it.
+    // Compatibility roots/version are computed once per spawn: stock uses the app.asar
+    // version resolved from cliPath (EB-39), accelerated resolves its own core first.
+    let compatRoots = []
+    let compatDshVersion = ''
     if (rec.coreMode === 'accelerated') {
       rec.nodeModulesMirror = { ok: true, skipped: 'accelerated-core', changed: false, source: null, links: 0, error: null }
     } else {
@@ -1744,6 +1750,37 @@ function applyForkExperimentalSurface(profileDir, { roots = [], coreScope = DEFA
         }
       } catch (e) {
         rec.nodeModulesMirror = { ok: false, changed: false, error: msgOf(e) }
+      }
+      // v3.12.0/EB-38: a real node_modules with a linked `@deepseek-ai` scope keeps the
+      // merged template's old core packages. ensureModuleMirror() cannot see that case;
+      // detach the scope and evict only packages whose version differs from the host.
+      // Run before compatibility normalization so the version/engines decisions see the
+      // same core the child will actually load.
+      compatRoots = packageRoots(rec.profileDir, cliPath)
+      // The host version must come from the installation, never from the profile's
+      // local @deepseek-ai packages: a stale profile package would otherwise confirm
+      // its own generation and defeat the eviction (EB-38/EB-39).
+      const hostDshVersion = resolveDshVersion({ roots: [], cliPath, env: process.env })
+      compatDshVersion = hostDshVersion || resolveDshVersion({ roots: compatRoots, cliPath, env: process.env })
+      try {
+        rec.stockCore = pruneStockCoreModules(rec.profileDir, { hostVersion: hostDshVersion })
+        if (rec.stockCore.changed) {
+          audit(AUDIT.FORK_CREATED, {
+            forkId,
+            stockCorePruned: rec.stockCore.removed,
+            stockCoreArchive: rec.stockCore.archive,
+            stockCoreHostVersion: compatDshVersion,
+          })
+        } else if (rec.stockCore.ok !== true) {
+          audit(AUDIT.FORK_CREATED, {
+            forkId,
+            stockCorePruneSkipped: rec.stockCore.skipped ?? rec.stockCore.error,
+            stockCoreHostVersion: compatDshVersion,
+          })
+        }
+      } catch (error) {
+        rec.stockCore = { ok: false, error: 'stock-core-prune-threw', detail: msgOf(error) }
+        audit(AUDIT.FORK_CREATED, { forkId, stockCorePruneError: rec.stockCore.detail, stockCoreHostVersion: compatDshVersion })
       }
     }
     // v3.1.12：默认第三方插件种子。install=只安装；activate=安装并激活（写入 bundles）。
@@ -1773,8 +1810,10 @@ function applyForkExperimentalSurface(profileDir, { roots = [], coreScope = DEFA
     // 2026-11-22：provision / repair / restore 可能把 profile 重置成干净模板；启动前
     // 无条件补齐官方 15 个实验性 bundle，避免实验性页面全关（不依赖 orchestrator 后置步骤）。
     // v3.10.2: scope 由 profile/安装态决定，accelerated 不再使用 stock @deepseek-ai 名单。
-    const compatRoots = packageRoots(rec.profileDir, cliPath)
-    const compatDshVersion = resolveDshVersion({ roots: compatRoots })
+    if (compatRoots.length === 0) {
+      compatRoots = packageRoots(rec.profileDir, cliPath)
+      compatDshVersion = resolveDshVersion({ roots: compatRoots, cliPath, env: process.env })
+    }
     const detectedCoreScope = resolveCoreScope({ profileDir: rec.profileDir, roots: compatRoots, fallback: DEFAULT_CORE_SCOPE })
     // Core mode decides which installation actually launches. A profile previously
     // written with the other scope is remapped below instead of trusted.
@@ -2064,6 +2103,7 @@ function applyForkExperimentalSurface(profileDir, { roots = [], coreScope = DEFA
           token: rec.token,
           ...(expectedPort > 0 ? { allocatedPort: expectedPort } : {}),
           ...(rec.forkSeed ? { forkSeed: rec.forkSeed } : {}),
+          ...(rec.stockCore ? { stockCore: rec.stockCore } : {}),
         })
       }
       // The tokenized banner is normally on stdout; scanning stderr too costs nothing.

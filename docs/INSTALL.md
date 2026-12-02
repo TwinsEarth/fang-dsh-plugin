@@ -89,6 +89,20 @@ node tools/fangctl.mjs appledouble --profile desktop --fix
 
 隔离目录为 `<dataDir>\archive\appledouble\<timestamp>\`；确认无误后可自行清理。`fangctl doctor` 也会显示这一项。
 
+### 6.0 元主运行态核心代际（v3.12.0）
+
+v3.12.0 起，stock spawn 会在启动前检查运行态 profile 的 `@deepseek-ai` scope：如果它是指向共享模板的 symlink / Junction，先断链物化；再逐出与 app.asar 宿主版本不一致的 core 包，保留两个 subagent provider。被逐出的链接/目录写到 `<profile>/.fang-core-archive/<timestamp>/removed.json`，可回滚。
+
+升级后先跑只读诊断：
+
+```powershell
+node node_modules/@twinsearth/fang-dsh-plugin/tools/fangctl.mjs doctor --profile desktop
+```
+
+- `core-skew` PASS：profile 核心与宿主同代。
+- `core-skew` FAIL：按报告重启对应分身或元主运行态，让 stock spawn 执行逐出；不要在宿主运行中手工删 profile 文件。
+- `core-skew` 显示 `not-inspectable`：当前 CLI 无法解析宿主版本，不会自动修改任何文件；请从 DSH 应用或带 `DSH_VERSION` / `DSH_CLI_PATH` 的环境重跑。
+
 ### 6.1 加速核替身包与 subagent 自检（v3.11.3）
 
 v3.11.2 及更早版本在写 `@deepseek-ai/*` 替身包时，可能顺着分身的目录链接（macOS symlink / Windows Junction）写进母 profile。母体以 stock 启动会命中 `0.0.0-fang-alias`，Cordis 报 `invalid plugin … received object`，随后 6 个核心服务失败、Host exit 1。

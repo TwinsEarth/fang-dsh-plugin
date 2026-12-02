@@ -690,3 +690,61 @@ client half 不加载，侧栏与主面板整体不出现（见 `docs/CHANGELOG.
 **状态**：本条即登记；EB-34/35/36 同步补记。
 
 **教训**：错误本不是事后总结，是修复的前置产物；等用户提醒才写，等于同一个流程错误又犯了一次。
+
+## EB-38 · 2026-12-02 · 元主运行态 `@deepseek-ai` 旧核覆盖 app.asar，2 个 required 插件无法激活（红色）
+
+**现象**：MacMini 上「元主 Web」启动约 1 秒即退出，界面只显示 `runtime-failed · runtime-spawn-failed: exited (forkId=rt-official-dev, ... profile=essence-runtime)`；启动日志为 `StartupError: dsh: startup failed: 2 required plugins did not activate`，67 个插件等待服务，`tool-executor-native` 缺 `tools`，`agent-loop` 缺 `agents, sessions, tools, systemPrompt, sessionProjections`，组合统计 140 active / 49 disabled / 67 pending / 0 failed。
+
+**根因**：运行态 profile 的 `node_modules` 是真实目录，只有 `node_modules/@deepseek-ai` 是指向 `essences/essence-official-dev/merged/profile/node_modules/@deepseek-ai` 的符号链接；该模板里装着 **0.2.1-rc.5** 的 29 个核心包，而应用 app.asar 自带 **0.2.2-rc.5**。`src/kernel/fsx.mjs` 的 `ensureModuleMirror()` 只在 `node_modules` 本身是整树链接时才重建 per-entry mirror；真实目录直接 `changed:false` 返回，旧 `@deepseek-ai` 原样保留。Node 解析优先命中运行态本地 0.2.1，`include:session`、`include:agent`、`include:tools`、`include:system-prompt` 等核心行被 0.2.1 的 disabled 状态覆盖，消费者只能 pending，最终 required 插件无法激活。
+
+**证据**：
+- `fang-meta.json`：`status=crashed`、`pid=null`、`port=null`、`crashCount=2`、`restartCount=0`、`quarantined.reason=crash-loop`、`threshold=2`、`windowMs=600000`、`lastError=crash-loop-quarantined`。
+- 启动日志：`dshVersion=0.2.2-rc.5`、`nodeVersion=v24.21.0`、`platform=darwin`、`arch=arm64`、`profile=essence-runtime`；67 个 waiting；`include:session`、`include:agent`、`include:working-directory`、`include:session-projection`、`include:sandbox-policy`、`include:approval`、`include:subagent`、`include:tool-subagent`、`include:tool-subagent-fork`、`include:tools`、`include:system-prompt` 全部 `0.2.1-rc.5 disabled`。
+- 版本对比：runtime 本地 31 个包，`older=29`、`same=0`、`localOnly=2`；app.asar `@deepseek-ai` 340 个包，`dsh-base/package.json` 为 `0.2.2-rc.5`。
+- 解析验证：从 runtime profile 用 `createRequire` 解析 `@deepseek-ai/dsh-tools`、`dsh-agent`、`dsh-session` 全部命中 `merged/profile/node_modules/@deepseek-ai/*` 的 0.2.1；从主 desktop profile 解析同模块 `MODULE_NOT_FOUND`，回落到 app.asar 0.2.2，所以母体正常、只有 runtime fork 失败。
+- 模板：`merged/profile/package.json` 声明 `@deepseek-ai/dsh-subagent-claude-code` / `dsh-subagent-codex` 为 `0.2.1-rc.5`，`pnpm-lock.yaml` 的 peer `@deepseek-ai/dsh-tools` 也解析到 0.2.1。
+
+**防线**：
+1. 新增 `pruneStockCoreModules()`：stock spawn 前先把 `@deepseek-ai` 这个链接物化成真实目录（Windows junction / POSIX symlink 都先断链），再按宿主角逐出与宿主版本不一致的核心包；只移走 app.asar 也提供的核心包，保留 `dsh-subagent-claude-code` / `dsh-subagent-codex` 两个本地 provider，避免误删用户能力。
+2. 被逐出的链接写 `removed.json` 证据；真实目录移入 `<profile>/.fang-core-archive/<timestamp>/`，可回滚。
+3. 该步骤放在 `forker.spawn()` 的 stock 分支，普通分身与 `essence-runtime` 共用同一入口；加速核分支显式跳过。
+4. `fangctl doctor` 增加 `core-skew` 只读检查，提前报告运行态/模板里的旧核。
+
+**状态**：v3.12.0 已修复；定向测试（stock-core 5/5、forker 30/30、orchestrator 1/1）通过；全量门禁与三方发布进行中。未修改 Mac 现场 profile、未重启、未热加载。
+
+**教训**：`@deepseek-ai` 是目录链接时，只修 `node_modules` 整树链接不等于修了 scope；链接里的旧包仍会透明穿透并覆盖应用自带核心。
+
+## EB-39 · 2026-12-02 · `resolveDshVersion()` 在 app.asar 场景返回空，engines 兼容检查被整体跳过（红色）
+
+**现象**：Mac `fork-created` 审计为 `profileCompatDshVersion: ""`、`profileCompatDropped: []`，只丢弃了 `@twinsearth/dsh-im2a-plugin`；`applyForkProfileCompatibility()` 因版本为空跳过了 engines 不兼容检查，旧 bundle / 旧 core 不会被按版本清理。
+
+**根因**：`resolveDshVersion({ roots })` 只从 `DSH_VERSION` 或传入的 `roots` 里找 `@deepseek-ai/dsh`；`packageRoots()` 只包含 profile node_modules、`FANG_ROOT/node_modules`、`FANG_ROOT/cli/node_modules` 和 CLI root，**不包含 app.asar**。stock 安装的核心在 app.asar 内，profile 里又没有 `@deepseek-ai/dsh`，于是版本恒为空。
+
+**证据**：Mac 审计 `profileCompatDshVersion=""`、`profileCompatCoreScope="@deepseek-ai"`；`forker.mjs` 的 `packageRoots()` 与 `resolveDshVersion({ roots: compatRoots })` 调用点；app.asar 内 `dsh-base/package.json` 实际为 `0.2.2-rc.5`。
+
+**防线**：
+1. `resolveDshVersion()` 增加 `cliPath` 参数，从 CLI 路径推导 `resources/app.asar/dsh/node_modules`、runtime package、`process.resourcesPath` 等 stock 核心根。
+2. 增加 `createRequire(cliPath).resolve('@deepseek-ai/dsh/package.json')` 兜底，兼容 Electron 的 asar 解析。
+3. `forker.spawn()` 调用时显式传 `cliPath`；审计继续记录解析结果，空值不再静默。
+4. 单元测试用真实目录模拟 `resources/app.asar/dsh/node_modules`，覆盖 CLI 路径推导与 `dsh-base` 兜底。
+
+**状态**：v3.12.0 已修复；`profile-compat` 9/9 通过；全量门禁与三方发布进行中。未修改 Mac 现场 profile、未重启、未热加载。
+
+**教训**：版本解析不到时，兼容检查会“看起来通过”；空版本必须当作失败信号，而不是跳过条件。
+
+## EB-40 · 2026-12-02 · 元主运行态显式启动不复位 crash-loop，第二次启动被隔离闩锁挡住（红色）
+
+**现象**：第一次 `fork-crashed` 带 `restartGivenUp: "never-ready"`；第二次崩溃后 `fork-crashed` 带 `crashLoop=true, count=2, threshold=2`，`fang-meta.json` 进入 `quarantined.reason=crash-loop`。此后用户点“启动元主 Web”仍直接返回 `runtime-spawn-failed: exited`，没有重新获得一次干净启动机会。
+
+**根因**：`forker.spawn()` 支持 `resetCrashLoop`，`restoreTask` 在 `clearingQuarantine` 时会传 `resetCrashLoop: clearingQuarantine`；但 `orchestrator.startEssenceRuntime()` 调 `f.spawn()` 时没有传该参数，显式启动沿用旧的 crashTimes/quarantined，第二次启动仍被闩锁判定为崩溃循环。
+
+**证据**：`fang-meta.json` 的 `crashCount=2`、`crashTimes=[1796178628225,1796178634078]`、`quarantined.reason=crash-loop`、`lastError=crash-loop-quarantined`；`orchestrator.mjs` 的 `startEssenceRuntime` spawn 参数与 `restoreTask` 的 `resetCrashLoop` 差异。
+
+**防线**：
+1. `startEssenceRuntime()` 的显式启动传 `resetCrashLoop: true`，只复位该 fork 的 crashTimes/crashCount/quarantined，不改变自动重启的退避策略。
+2. 审计记录 `resetCrashLoop` 与 `quarantined` 清除动作，便于区分“用户显式重试”和“自动重启”。
+3. 回归测试断言显式启动参数包含 `resetCrashLoop: true`，自动重启路径不传。
+
+**状态**：v3.12.0 已修复；`orchestrator` 的 `startEssenceRuntime` 定向 1/1 通过；全量门禁与三方发布进行中。未修改 Mac 现场 profile、未重启、未热加载。
+
+**教训**：崩溃隔离是保护，不是永久封门；用户显式重试必须有且仅有一次干净的复位入口。

@@ -73,6 +73,17 @@ v3.11.3 的硬边界：
 
 `fangctl doctor` 新增 `alias-stubs` 与 `subagent-compat` 两项只读检查；后者对 `@deepseek-ai/dsh-tool-subagent@0.2.1-rc.5` 与 dsh `0.2.2-rc.5` 的代际差给出 `pnpm add` 命令，但**不会自动修改 profile**。
 
+### 3.3 stock 核心代际去偏（v3.12.0）
+
+运行态 profile 的 `node_modules` 可能是真实目录，只有 `node_modules/@deepseek-ai` 指向 merged 模板；模板里的 0.2.1 旧核心会透明覆盖 app.asar 自带的 0.2.2，导致 required 插件无法激活。v3.12.0 在 stock spawn 的 `ensureModuleMirror()` 之后执行：
+
+1. `materializeDirectoryLink()` 把 `@deepseek-ai` 链接断链物化，保留非核心条目；
+2. `pruneStockCoreModules()` 按宿主版本逐出 29 个异代核心包；
+3. 保留 `dsh-subagent-claude-code` / `dsh-subagent-codex` 两个本地 provider；
+4. 逐出证据写入 `<profile>/.fang-core-archive/<timestamp>/removed.json`。
+
+宿主版本从 app.asar / CLI / `DSH_RESOURCES_PATH` / `DSH_APP_ROOT` 解析，不从 profile 本地旧包读取；解析不到时明确跳过，不猜测、不删除。加速核分支不执行该步骤。
+
 ## 4. 验证
 
 ```powershell

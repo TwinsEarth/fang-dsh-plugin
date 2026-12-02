@@ -7161,6 +7161,9 @@ export function apply(ctx, config) {
         cliPath: cliPath(),
         // P0 硬约束：即使 forker 默认切到 accelerated，元主运行态也只跑原厂 core。
         coreMode: 'stock',
+        // EB-40：这是用户显式启动，不是自动重启；必须复位该运行态的 crash-loop
+        // 闩锁，否则一次启动失败后第二次点击仍被 quarantined 直接拒绝。
+        resetCrashLoop: true,
         // v3.1.16：原身运行态同样需要母体 dataDir，房主 Router 才能零配置推导
         // 契约 file 桥（contract-outbox）；普通分身在 846/1461/1534 行已有同名注入。
         env: { DSH_FANG_ROLE: 'fork', DSH_FANG_TASK_ID: forkId, DSH_FANG_ESSENCE: '1', DSH_FANG_MOTHER: layout.dataDir, ...forkTempEnv(forkId) },
