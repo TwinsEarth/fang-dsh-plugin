@@ -1013,7 +1013,7 @@ window.__ModuleLoader__.load({
     // ── v3.3.2：宿主浮窗总开关 ─────────────────────────────────────────────
     // 决策中继 FAB/面板、红色告警、收件箱抽屉/遮罩、Mother 浮窗、通知与弹层
     // 都挂在宿主 DOM 上；这里只切一个 html[data-fang-overlays] 属性，CSS 统一隐藏，
-    // 不销毁状态（再显示时原样回来）。开关按钮本身在宿主侧栏/面板头，不会被隐藏。
+    // 不销毁状态（再显示时原样回来）。开关按钮本身只在面板头，不会被隐藏。
     const OVERLAY_HIDDEN_KEY = 'fang.overlays.hidden'
     const OVERLAY_HIDDEN_ATTR = 'data-fang-overlays'
     function overlaysHidden() {
@@ -4602,7 +4602,7 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
               variant: 'quiet', size: 'sm', icon: icon(hidden ? 'eyeOff' : 'eye', 14),
               title: hidden
                 ? '显示瓮城在宿主的所有浮窗（决策浮标、红色告警、收件箱、Mother、弹层）'
-                : '一键隐藏瓮城在宿主的所有浮窗；偏好会记住，侧栏底部同样可切换',
+                : '一键隐藏瓮城在宿主的所有浮窗；偏好会记住',
               onClick: () => { toggleOverlays(); app.render(true) },
               fk: 'overlay-toggle', dataBtnId: 'M-07',
             })
@@ -9537,16 +9537,6 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
           label: '收件箱',
         }, () => React.createElement(DomMount, {
           mount: (host) => mountInboxSeat(host, inbox, openInbox),
-          style: { display: 'inline-flex', alignItems: 'center' },
-        }))))
-        // v3.3.2：宿主浮窗总开关（侧栏底部常驻，面板头另有一个入口）。
-        disposers.push(ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
-          name: 'sidebar.footer.action',
-          id: 'fang-overlay-toggle',
-          order: 78,
-          label: '浮窗',
-        }, () => React.createElement(DomMount, {
-          mount: (host) => mountOverlayToggle(host),
           style: { display: 'inline-flex', alignItems: 'center' },
         }))))
         return () => {

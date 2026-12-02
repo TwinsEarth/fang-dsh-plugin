@@ -748,3 +748,45 @@ client half 不加载，侧栏与主面板整体不出现（见 `docs/CHANGELOG.
 **状态**：v3.12.0 已修复；`orchestrator` 的 `startEssenceRuntime` 定向 1/1 通过；全量门禁与三方发布进行中。未修改 Mac 现场 profile、未重启、未热加载。
 
 **教训**：崩溃隔离是保护，不是永久封门；用户显式重试必须有且仅有一次干净的复位入口。
+
+## EB-41 · 2026-12-02 · macOS lsof 多连接被解析成单条，auth-token 误判非宿主，客户端卡在“正在探测宿主角色…”（红色）
+
+**现象**：安装 v3.12.0 后母体宿主已正常启动（`/api/health` 返回 `ok:true, role:mother, version:3.12.0`），但 Fang 面板一直显示“正在探测宿主角色…”；`audit.jsonl` 每 2–3 秒重复 `auth-token-host-owner-refused`，错误为 `peer-connection-not-found`，客户端因拿不到 `/fang/api/auth-token` 而无法完成角色探测。
+
+**根因**：macOS 的 `verifyDarwin()` 调用 `lsof -nP -iTCP:<localPort> -sTCP:ESTABLISHED -Fpcun`，同一个浏览器进程（同一 PID）会同时持有到宿主的多个 TCP 连接，因此 lsof 在同一 `p/u` 块里输出多条 `n` 记录；`parseLsofOwners()` 每个 PID 只保留最后一条 `n`，`findLsofPeer()` 用当前请求的 `remotePort` 去匹配时经常命中不到。`/fang/api/auth-token` 是唯一带 `peerOwner: true` 的 bootstrap 路由，403 后客户端 `detectRole()` 得到 `status=401 / adapter=404`，角色落为 `unknown`，渲染分支停在“正在探测宿主角色…”。这是 macOS 专属路径；Windows 走 netstat、Linux 走 `/proc`，所以之前没有暴露。
+
+**证据**：
+- 真实 lsof：`p970 / u501 / f62 n127.0.0.1:62083->127.0.0.1:51416 / f64 n127.0.0.1:62151->... / f66 n62152->... / f85 n62449->...`；当前 `parseLsofOwners()` 只产出 3 行，pid 970 仅剩 `62449`，62083/62151/62152 全部丢失。
+- `audit.jsonl`：`auth-token-host-owner-refused` / `peer-connection-not-found` 连续出现，`inst_mx5ps0kte30h` 对应 pid 1016、version 3.12.0。
+- `client.js` 的 `renderApp()`：`S.role.value` 既非 `mother` 也非 `fork` 时渲染该提示；`detectRole()` 仅在 `/fang/api/status` 200 时判母体，adapter 200/401 时判 fork，401+404 落为 unknown。
+- 复现：将真实 lsof 输出喂给 `parseLsofOwners()`，pid 970 多连接被折叠；`findLsofPeer(text, 51416, 62083)` 返回 null。
+
+**防线**：
+1. `parseLsofOwners()` 改为每条 `n` 记录输出一行 `{pid, uid, name}`，不再按 PID 折叠；`findLsofPeer()` 语义不变。
+2. 新增多连接回归：同一 PID 下三条 `n`，分别匹配第一/中间/最后一条 peer 端口，都必须命中。
+3. 保持 fail-closed：lsof 无匹配仍返回 `peer-connection-not-found`，不放宽宿主所有权校验。
+4. macOS 真机验证必须用真实 `lsof` 多连接输出，不只跑单连接单测。
+
+**状态**：v3.12.1 修复中；先登记本条，再改代码。
+
+**后续（v3.12.1）**：`parseLsofOwners()` 已改为每条 `n` 输出一行；新增多连接回归 7/7 pass；待 v3.12.1 全量预检 GREEN 后关闭。Mac 现场仍待安装 v3.12.1 并观察 auth-token 200。
+
+**教训**：命令输出是“多行记录”时，解析器不能假设“一个 PID 只有一个 name”；同一进程的多连接正是浏览器访问宿主时的常态。
+
+## EB-42 · 2026-12-02 · Windows stale PID 回收依赖 PATH，fake CLI 变孤儿导致全量测试挂起（红色）
+
+**现象**：v3.12.1 全量构建多次卡在 `test/forker.test.mjs`。进程树里能看到 `fake-dsh-cli.mjs --profile web --port 19999` 长时间存活；`node --test` 不退出，`dist/preflight.json` 不更新，构建无输出。
+
+**根因**：测试环境（Doubao agent shell）的 PATH 被裁剪，`C:\Windows\System32` 不在 PATH，`taskkill` 不是可执行命令；`forker.mjs` 的 Windows stale PID 指纹读取用裸 `powershell.exe`，tree-kill 用裸 `taskkill`，在 PATH 缺失时 `spawnSync` 直接 ENOENT，`stalePidMatchesRecord()` 返回 false，`killTree()` 返回 false。测试断言失败后 fake CLI 未被回收，`node --test` 等待该子进程退出，形成“测试套件挂起”而非“明确失败”。
+
+**证据**：`Get-Command taskkill` 在本机 agent shell 报 “not recognized”；`C:\Windows\System32\taskkill.exe` 与 `...\WindowsPowerShell\v1.0\powershell.exe` 均存在。卡住进程 `node ... fake-dsh-cli.mjs --profile web --port 19999` 的父进程是 `node --test ... forker.test.mjs`。
+
+**防线**：
+1. Windows 系统工具用 `%SystemRoot%\System32` 绝对路径解析：`taskkill.exe`、`WindowsPowerShell\v1.0\powershell.exe`；不在 PATH 也不影响 stale PID 识别与 tree-kill。
+2. `test/forker.test.mjs` 的 stale PID 用例在 `finally` 中 `matching.kill('SIGKILL')`，断言失败也不留下子进程。
+3. 全量测试若再次卡住，先查 `fake-dsh-cli` 子进程与 `--test` 进程树，不重复重启构建。
+
+**状态**：v3.12.1 修复；`forker` 30/30 pass（51.9s，PATH 无 taskkill）；待全量预检 GREEN 后关闭。
+
+**教训**：在 Windows 上调用系统工具不能假设 PATH 完整；测试清理必须放在 `finally`，否则失败会伪装成挂起。
+

@@ -70,6 +70,15 @@ import { pruneStockCoreModules } from '../lib/stock-core.mjs'
 import { OFFICIAL_EXPERIMENTAL_BUNDLES, NODE_COMPAT_BUNDLE, parsePatchEntries, serializePatchEntries } from '../lib/essence.mjs'
 import { DEEPSEEK_SCOPE, DSH_SCOPES, TWINSEARTH_SCOPE, engineRangeOf, normalizeProfilePackage, packageBasename, packageScope, resolveCoreScope, resolveDshVersion, resolveInstalledPackage, satisfiesDshRange, scopeVariant } from '../lib/profile-compat.mjs'
 import { accelNodeModulesRoot, acceleratedCoreInfo, installAcceleratedCore, resolveAcceleratedCore } from '../lib/accelerated-install.mjs'
+
+// Windows system tools are not guaranteed to be on PATH (the Doubao agent shell, for
+// example, strips System32). Resolve taskkill/powershell by absolute path so stale-PID
+// reclamation stays fail-closed instead of silently reporting killed:false.
+function windowsSystemExe(relative) {
+  const root = process.env.SystemRoot || process.env.windir || 'C:\\Windows'
+  const candidate = path.join(root, 'System32', relative)
+  return fs.existsSync(candidate) ? candidate : relative
+}
 import { buildJobHostArgs, jobObjectPaths, jobObjectSummary, readJobReady, resolveJobHostPath, JOB_HEARTBEAT_GRACE_MS, JOB_HEARTBEAT_TIMEOUT_MS } from '../lib/job-object.mjs'
 import { DEFAULT_MAX_FORKS, HARD_MAX_FORKS } from '../lib/fork-capacity.mjs'
 
@@ -1141,8 +1150,8 @@ export function apply(ctx, config) {
       '  ConvertTo-Json -Compress',
     ].join('\n')
     try {
-      const out = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], {
-        encoding: 'utf8', timeout: 3000, windowsHide: true, maxBuffer: 1024 * 1024,
+      const out = spawnSync(windowsSystemExe(path.join('WindowsPowerShell', 'v1.0', 'powershell.exe')), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], {
+        encoding: 'utf8', timeout: 8000, windowsHide: true, maxBuffer: 1024 * 1024,
       })
       const text = String(out?.stdout ?? '').trim()
       if (!text) return false
@@ -1190,7 +1199,7 @@ export function apply(ctx, config) {
       // restart does not. Only the latter needs (and gets) a sync PID fingerprint.
       if (!rec?.child && !identityVerified && !stalePidMatchesRecord(rec)) return false
       try {
-        const res = spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 10000 })
+        const res = spawnSync(windowsSystemExe('taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 10000 })
         if (res && res.status === 0) return true
       } catch {
         /* fall through to child.kill */

@@ -131,7 +131,7 @@ export const AUDIT = {
   RUNTIME_ERROR: 'runtime-error',
 }
 
-export const FANG_VERSION = '3.12.0'
+export const FANG_VERSION = '3.12.1'
 
 /**
  * @typedef {object} ForkInfo

@@ -672,15 +672,17 @@ test('client DOM: items show explicit priority and risk chips from the server pa
   }
 })
 
-test('client DOM: host overlay master toggle hides all fang floating windows and persists the preference', async () => {
+test('client DOM: overlay master toggle hides all fang floating windows and persists the preference', async () => {
   const harness = makeHarness({ tickets: [] })
   try {
     const { window } = harness
-    const registration = harness.registrations.find((item) => item.meta?.id === 'fang-overlay-toggle')
-    assert.ok(registration, 'footer overlay toggle slot must be registered')
-    const element = typeof registration.render === 'function' ? registration.render({}) : registration.render
-    const mount = element?.props?.mount
-    assert.equal(typeof mount, 'function')
+    assert.equal(
+      harness.registrations.some((item) => item.meta?.id === 'fang-overlay-toggle'),
+      false,
+      'footer overlay toggle must not be registered (button removed from bottom-left)',
+    )
+    const mount = window.__fangTestHooks?.__mountOverlayToggle
+    assert.equal(typeof mount, 'function', 'panel-head overlay toggle must stay mountable')
     const host = window.document.createElement('div')
     window.document.body.append(host)
     mount(host)

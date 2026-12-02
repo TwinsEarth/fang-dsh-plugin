@@ -1,3 +1,39 @@
+## v3.12.1（2026-12-02）
+**主题：修复 macOS auth-token 宿主属主校验：lsof 同进程多连接逐条解析，角色探测不再卡在“正在探测宿主角色…”**
+
+### 修复
+- **lsof 多连接不再折叠**：`src/lib/peer-owner.mjs` 的 `parseLsofOwners()` 从“每个 PID 只保留最后一条 `n`”改为“每条 `n` 输出一行”。macOS 浏览器进程通常同时持有多个到宿主的 TCP 连接，旧实现会把当前请求的 peer 端口折叠掉，导致 `/fang/api/auth-token` 误判 `peer-connection-not-found`。
+- **保持 fail-closed**：`findLsofPeer()` 仍按 `remotePort -> localPort` 精确匹配；无匹配仍返回 403，不放宽宿主属主校验。
+- **移除侧栏左下角「浮窗」按钮**：保留面板头 `M-07` 浮窗总开关，隐藏/显示与偏好持久化能力不变；jsdom 回归改为断言 footer 不再注册该入口。
+- **Windows 进程回收不再依赖 PATH**：`src/plugins/forker.mjs` 通过 `%SystemRoot%\System32` 绝对路径调用 `taskkill.exe` / `powershell.exe`。此前在 PATH 被裁剪的宿主/测试环境里，stale PID 指纹读取与 tree-kill 会静默失败并留下孤儿 fake CLI，导致全量测试挂起。
+- **回归清理**：`test/forker.test.mjs` 的 stale PID 用例在 `finally` 中强制回收 fake CLI，断言失败也不会让 `node --test` 永久等待子进程。
+- **回归**：`test/peer-owner.test.mjs` 新增同一 PID 三条连接的用例，首条/中间/末条 peer 端口都必须命中。
+
+### 测试
+- `test/peer-owner.test.mjs`：7/7 pass。
+- `peer-owner + profile-compat + stock-core`：21/21 pass。
+- `test/client-inbox-dom.test.mjs`：20/20 pass；确认 side footer 不再注册「浮窗」入口，面板头开关仍可隐藏/恢复全部浮层。
+- `test/forker.test.mjs`：30/30 pass（51.9s）；PATH 无 `taskkill` 时仍能按绝对路径回收 stale PID，fake CLI 子进程无残留。
+- `test/kernel.test.mjs`：版本断言同步到 3.12.1。
+- `test/decision-center.test.mjs`：PJM 600ms 等待窗口断言改为相对 `createdAt`，避免全量负载下墙钟竞态假红。
+- `docs/ERROR-BOOK.md`：新增 EB-41（macOS lsof 多连接折叠）。
+
+### 门禁（发布前必填，来自 dist/preflight.json）
+- tests: pass=1699 fail=0 skip=3（527.4s）
+- e2e: 126/126（40.5s）
+- routes: 130（allowlist findings=0） / crash-safety: 10/10 / main-city source: A
+- build: `dsh-fang-3.12.1.tgz` 983297 bytes / 214 entries / sha256 `7088b35f…d6373`
+- preflight: GREEN
+
+### 边界（本版明确不做的事）
+- 只修 macOS lsof 路径；Windows netstat、Linux `/proc` 不变。
+- 不修改 Mac 现场 profile、不重启、不热加载；现场恢复需用户明确授权。
+- 不改变 v3.12.0 的 stock 核心逐出、crash-loop 复位、pnpm peer 策略。
+
+### 回滚锚点
+- 上一稳定发布：v3.12.0（npm / GitHub tag / Release 均保留）
+- 本地回滚：`dist/dsh-fang-3.12.0.tgz`
+
 ## v3.12.0（2026-12-02）
 **主题：修复元主 Web 启动失败：运行态旧核心覆盖 app.asar、宿主版本解析为空、显式启动不复位 crash-loop**
 
