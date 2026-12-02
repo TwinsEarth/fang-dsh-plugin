@@ -50,9 +50,9 @@
 
 ## 资产
 
-- npm：TBD
-- GitHub Release：TBD
-- 本地交付：TBD
+- npm：https://www.npmjs.com/package/@twinsearth/fang-dsh-plugin/v/3.12.1（latest=3.12.1；shasum `d585b71a…f1f7`）
+- GitHub Release：https://github.com/TwinsEarth/fang-dsh-plugin/releases/tag/v3.12.1（Release ID `465969752`；tag `v3.12.1` -> `817e73d`）
+- 本地交付：`E:\DBH\Fang-v3.12.1`
 
 ## 风险与边界
 

@@ -16,7 +16,7 @@
 - `test/forker.test.mjs`：30/30 pass（51.9s）；PATH 无 `taskkill` 时仍能按绝对路径回收 stale PID，fake CLI 子进程无残留。
 - `test/kernel.test.mjs`：版本断言同步到 3.12.1。
 - `test/decision-center.test.mjs`：PJM 600ms 等待窗口断言改为相对 `createdAt`，避免全量负载下墙钟竞态假红。
-- `docs/ERROR-BOOK.md`：新增 EB-41（macOS lsof 多连接折叠）。
+- `docs/ERROR-BOOK.md`：新增 EB-41（macOS lsof 多连接折叠）与 EB-42（Windows PATH 缺失导致 stale PID/fake CLI 孤儿与全量测试挂起）。
 
 ### 门禁（发布前必填，来自 dist/preflight.json）
 - tests: pass=1699 fail=0 skip=3（527.4s）
