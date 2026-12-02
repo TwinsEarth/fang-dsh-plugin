@@ -68,9 +68,9 @@
 
 ## 资产
 
-- npm：待发布
-- GitHub Release：待发布
-- 本地交付：待生成
+- npm：`https://www.npmjs.com/package/@twinsearth/fang-dsh-plugin/v/3.12.0`；latest=`3.12.0`；shasum `f8c11cfcd1c9335a445ff86a994e9ec764d7d79b`；下载复核 982989 bytes / 214 entries，sha256 与本地一致。
+- GitHub Release：`https://github.com/TwinsEarth/fang-dsh-plugin/releases/tag/v3.12.0`；资产 `dsh-fang-3.12.0.tgz` digest `sha256:bbd1dfb6…df25b`。
+- 本地交付：`E:\DBH\Fang-v3.12.0`。
 
 ## 使用
 

@@ -12,7 +12,8 @@
 
 - macOS runtime 本地 31 个 `@deepseek-ai` 包：`older=29`、`same=0`、`localOnly=2`；app.asar 340 个包、`dsh-base` 为 `0.2.2-rc.5`。
 - 启动日志：2 个 required 插件未激活，67 个插件 pending；`tool-executor-native` 缺 `tools`，`agent-loop` 缺 `agents, sessions, tools, systemPrompt, sessionProjections`。
-- 定向测试：stock-core 5/5、profile-compat 9/9、profile-diagnostics 6/6、forker 30/30、orchestrator 1/1；全量与构建结果见 Release 正文。
+- 定向测试：stock-core 5/5、profile-compat 9/9、profile-diagnostics 6/6、forker 30/30、orchestrator 1/1。
+- 全量门禁：1698 pass / 0 fail / 3 skip；e2e 126/126；preflight GREEN。tarball 982989 bytes / 214 entries，sha256 `bbd1dfb6…df25b`。
 
 **完整安装/升级**：`npm install @twinsearth/fang-dsh-plugin@3.12.0`
 
