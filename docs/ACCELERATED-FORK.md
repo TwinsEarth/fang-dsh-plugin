@@ -128,7 +128,7 @@ npm run test:accel-live                                                   # fork
 
 | 项 | 行为 |
 |---|---|
-| 面板开关 | 母体头部 `M-09`：**「分身Core核心加速引擎：官方 / 一键加速」**（按钮文案即当前档位） |
+| 面板开关 | 母体「分身」区工具条，`进行中 N` 之后：**「内核引擎加速ing」**（v3.12.3 起；按钮文案固定，档位由 `data-fork-core-mode` 与视觉样式表达） |
 | 生效范围 | **不是热更新**：只决定「下一次打开分身」用哪个 core。新派生 / 归档还原 / autostart 启动前按开关**重新 provision** 该分身 profile；运行中的分身保持原 core，直到重新打开 |
 | 数据安全 | 重新 provision 只重放 profile 配置；分身 `sessions/` 与生产数据不动 |
 | 分身卡徽标 | `taskView.coreMode` / `publicFork.coreMode` → 卡片显示「加速核」 |

@@ -276,12 +276,15 @@ test('resolveNpmInvocation: falls back to the Doubao sandbox runtime, then PATH'
   const npmBin = path.join(binDir, 'npm')
   fs.mkdirSync(binDir, { recursive: true })
   fs.writeFileSync(npmBin, '#!/bin/sh\n')
+  // Keep the PATH hint drive-letter-free so the POSIX delimiter branch is
+  // exercised even when TMP lives on a Windows drive.
+  const pathHint = path.relative(process.cwd(), binDir)
   const byPath = resolveNpmInvocation({
-    execPath: path.join(pathRoot, 'no-node'), platform: 'linux', env: { PATH: binDir }, home: pathRoot,
+    execPath: path.join(pathRoot, 'no-node'), platform: 'test', env: { PATH: pathHint }, home: pathRoot,
   })
   assert.equal(byPath.ok, true)
   assert.equal(byPath.source, 'path')
-  assert.equal(byPath.command, npmBin)
+  assert.equal(path.resolve(byPath.command), path.resolve(npmBin))
 })
 
 test('resolveNpmInvocation: no npm anywhere returns a structured search trail', () => {

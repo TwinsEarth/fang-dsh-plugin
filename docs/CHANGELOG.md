@@ -1,3 +1,37 @@
+## v3.12.3（2026-12-03）
+**主题：瓮城品牌标识与母体/分身头部布局收敛：红拱黑拱灰基座 logo、头部去版本号、危险操作并入绿色派生按钮右侧、加速核移入分身区、隐藏右下角信封**
+
+### 品牌与界面
+- **新 logo**：`icon.svg` 与 `client.js` 的 `ICON.gate` 统一替换为白底、红色外拱、黑色内拱、灰色基座的「瓮城」标识；按参考图 667×627 的实测比例换算为 64×60 viewBox，缩到 14–24px 仍保留拱门轮廓。主色红 `#C81A1C`、黑 `#1D1D1F`、灰 `#8E8E8E`。
+- **头部去掉版本号**：`renderHeader()` 不再渲染 `.fh-version`，右上角不再显示 `v3.12.x`；运行时版本仍可从状态接口读取。
+- **危险操作移到绿色派生按钮右侧**：`重启母体`、`释放全部内存` 从原位置移入 `.fh-danger-group`，作为 `.fh-actions` 末尾、绿色 `派生新分身` 之后的连续动作组。Safe Mode 下 `解除 Safe Mode` 仍留在顶部 chip，危险组不显示 `释放全部内存`。
+- **加速核改名并移入分身区**：原头部 `分身Core核心加速引擎：官方 / 一键加速` 改为固定文案 `内核引擎加速ing`，位置移到分身区 `.panel-tools` 的 `进行中 N` 之后；档位由 `data-fork-core-mode` 与视觉样式表达，点击仍复用原切换/安装确认逻辑。
+- **隐藏右下角信封**：`sidebar.footer.action` 的收件箱 seat 仍保留 DOM 与 `data-fang-entry="decision-inbox"`，但设置 `hidden` 与 `display:none`，视觉上不再出现；Header 的 `消息 (n)` / `收件箱` 仍是可见入口。
+- **响应式**：1241–1500px 宽度下统计胶囊独占一行，品牌与操作按钮留在首行，确保两个红色按钮仍紧接绿色按钮右侧；≤1240px 维持原有换行策略。
+- **品牌排版**：`.fh-brand` 改为不收缩，`.fh-title` 禁止换行，避免「瓮城」在窄宽度被压成两行。
+
+### 回归
+- `test/client-fork-core-dom.test.mjs`：12/12 pass；新增 4 个 v3.12.3 断言（无版本号、危险组位置与顺序、分身区加速核文案/位置、信封 seat 隐藏、logo 三色与 viewBox）。
+- `test/client-inbox-dom.test.mjs` + `test/client-layout-dom.test.mjs` + `test/client-panic-confirm.test.mjs` + `test/fork-core-settings.test.mjs` + 上述 DOM：47/47 pass。
+- 视觉：以真实 `client.js` 渲染后，在 1440 / 1995 宽度截图核对；1440 下红按钮仍在绿色按钮右侧，1995 下头部单行、无版本号，分身区显示「进行中 3 / 内核引擎加速ing」。
+
+### 门禁（发布前必填，来自 dist/preflight.json）
+- tests: pass=1703 fail=0 skip=3（807.5s）
+- e2e: 126/126（94.9s）
+- routes: 130（allowlist findings=0） / crash-safety: 10/10 / main-city source: A
+- build: `dsh-fang-3.12.3.tgz` 983807 bytes / 214 entries / sha256 `62a0c5507c6968a0d1e2c77e5c27639a1d4c55d71e5743af96e5d06da62fcdc0`
+- preflight: GREEN
+
+### 边界（本版明确不做的事）
+- 不改 `/fang/api/fork-core` 的切档语义、持久化字段与安装确认逻辑；只改入口位置与文案。
+- 不改变 Safe Mode 的判定、解除流程与 `释放全部内存` 的可用条件。
+- 不删除收件箱 seat 的 DOM、事件或无障碍语义，只做视觉隐藏；后续如需彻底移除需单独评估。
+- 不修改 DSH 客户端 profile、不热加载、不重启宿主。
+
+### 回滚锚点
+- 上一稳定发布：v3.12.1（npm / GitHub tag / Release 均保留）
+- 本地回滚：`dist/dsh-fang-3.12.1.tgz`
+
 ## v3.12.1（2026-12-02）
 **主题：修复 macOS auth-token 宿主属主校验：lsof 同进程多连接逐条解析，角色探测不再卡在“正在探测宿主角色…”**
 
