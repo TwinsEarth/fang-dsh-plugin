@@ -60,16 +60,29 @@ macOS GUI 宿主的 PATH 里没有 npm 时，旧实现直接 `spawn('npm')`，�
 
 ### 3.2 替身包写入边界（v3.11.3）
 
-静态加速核把 `@deepseek-ai/*` 导入映射到 `@twinsearth/*`。旧实现直接在 `profile/node_modules/@deepseek-ai` 下写 `0.0.0-fang-alias` 桩；当该目录是目录链接（macOS/Linux symlink、Windows NTFS Junction）时，写入会穿透到母 profile，母 profile 下次以 stock 核启动会因命名空间对象桩被判为非法插件。
+旧实现把 `@deepseek-ai/*` 替身包写到 `profile/node_modules/@deepseek-ai/<name>`，但该目录在分身 profile 里常是指向母 profile 的目录链接（macOS symlink / Windows Junction）。`mkdir + writeFile` 会透明穿透，把 `0.0.0-fang-alias` 写进母 profile；母体以 stock 启动时命中这些桩，Cordis 报 `invalid plugin, expect function or object with an "apply" method, received object`，6 个核心服务全挂，Host exit 1。
 
-v3.11.3 起：
+v3.11.3 的硬边界：
 
-1. 写任何桩前先 `ensureRealDirectory(profile/node_modules/@deepseek-ai, { preserveEntries:true })`：`lstat` 识别 symlink/junction，先 `unlink`（Windows 失败回退 `rmdir`），再建真实目录；把链接目标里的真实包逐个恢复到新目录，`0.0.0-fang-alias` 桩不恢复。
-2. 每个 stub 根目录写前再执行一次 `ensureRealDirectory`；命中同名链接先断链。
-3. `writeAcceleratedForkProfile()` 对 `profile/node_modules` 先物化，旧整树 junction 先断链。
-4. 失败返回 `alias-scope-not-real` / `alias-stub-not-real` / `profile-node-modules-not-real`，不落盘。
+1. 写任何桩之前，`ensureRealDirectory()` 先 `lstat` `@deepseek-ai`；是链接就断链并建 fork 自己的真实目录，**绝不跟着链接写**。
+2. 断链时保留非桩条目（逐项 junction/复制），避免 fork 丢失 `cosmokit`、`schemastery` 等真包。
+3. 每个 stub 根目录再检查一次；若命中同名链接，先断链再写。
+4. `writeAcceleratedForkProfile()` 对整棵 `node_modules` 链接同样先断链，防止后续 fang junction、插件复制、桩写入穿透。
+5. `syncForkCoreMode(stock)` 即使在 `desired === current && !force` 的早退路径，也先对母 profile 与分身 profile 各跑一次 `pruneAliasStubs()`，清掉历史遗留桩。
+6. 有 default 的模块生成 `export { default } from …`；无 default 的库才回退命名空间导出，坏桩不会变成非法插件。
 
-`syncForkCoreMode(stock)` 在早退判断之前，对母 profile 与分身 profile 各执行一次 `pruneAliasStubs`（只删 `0.0.0-fang-alias`），因此即使本次没有 reprovision，也会清掉上次遗留的桩。
+`fangctl doctor` 新增 `alias-stubs` 与 `subagent-compat` 两项只读检查；后者对 `@deepseek-ai/dsh-tool-subagent@0.2.1-rc.5` 与 dsh `0.2.2-rc.5` 的代际差给出 `pnpm add` 命令，但**不会自动修改 profile**。
+
+### 3.3 stock 核心代际去偏（v3.12.0）
+
+运行态 profile 的 `node_modules` 可能是真实目录，只有 `node_modules/@deepseek-ai` 指向 merged 模板；模板里的 0.2.1 旧核心会透明覆盖 app.asar 自带的 0.2.2，导致 required 插件无法激活。v3.12.0 在 stock spawn 的 `ensureModuleMirror()` 之后执行：
+
+1. `materializeDirectoryLink()` 把 `@deepseek-ai` 链接断链物化，保留非核心条目；
+2. `pruneStockCoreModules()` 按宿主版本逐出 29 个异代核心包；
+3. 保留 `dsh-subagent-claude-code` / `dsh-subagent-codex` 两个本地 provider；
+4. 逐出证据写入 `<profile>/.fang-core-archive/<timestamp>/removed.json`。
+
+宿主版本从 app.asar / CLI / `DSH_RESOURCES_PATH` / `DSH_APP_ROOT` 解析，不从 profile 本地旧包读取；解析不到时明确跳过，不猜测、不删除。加速核分支不执行该步骤。
 
 ## 4. 验证
 
@@ -115,7 +128,7 @@ npm run test:accel-live                                                   # fork
 
 | 项 | 行为 |
 |---|---|
-| 面板开关 | 母体头部 `M-09`：**「分身Core核心加速引擎：官方 / 一键加速」**（按钮文案即当前档位） |
+| 面板开关 | 母体「分身」区工具条，`进行中 N` 之后：**「内核引擎加速ing」**（v3.12.3 起；按钮文案固定，档位由 `data-fork-core-mode` 与视觉样式表达） |
 | 生效范围 | **不是热更新**：只决定「下一次打开分身」用哪个 core。新派生 / 归档还原 / autostart 启动前按开关**重新 provision** 该分身 profile；运行中的分身保持原 core，直到重新打开 |
 | 数据安全 | 重新 provision 只重放 profile 配置；分身 `sessions/` 与生产数据不动 |
 | 分身卡徽标 | `taskView.coreMode` / `publicFork.coreMode` → 卡片显示「加速核」 |

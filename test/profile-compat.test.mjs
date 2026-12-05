@@ -13,6 +13,7 @@ import {
   resolveInstalledPackage,
   satisfiesDshRange,
   scopeVariant,
+  stockCoreRoots,
 } from '../src/lib/profile-compat.mjs'
 
 function tempRoot() {
@@ -154,5 +155,20 @@ test('v3.10.2: runtime version comes from DSH_VERSION or the installed dsh packa
     assert.equal(resolveDshVersion({ roots: [root], env: { DSH_VERSION: '3.5.0' } }), '3.5.0')
     writePackage(root, '@twinsearth/dsh', { version: '3.6.1' })
     assert.equal(resolveDshVersion({ roots: [root], env: {} }), '3.6.1')
+  } finally { fs.rmSync(root, { recursive: true, force: true }) }
+})
+
+test('v3.12.0/EB-39: version resolves from the stock app.asar through the CLI path', () => {
+  const root = tempRoot()
+  try {
+    const resources = path.join(root, 'resources')
+    const cli = path.join(resources, 'runtime', 'cli', 'bin', 'dsh')
+    fs.mkdirSync(path.dirname(cli), { recursive: true })
+    fs.writeFileSync(cli, '')
+    const appModules = path.join(resources, 'app.asar', 'dsh', 'node_modules')
+    writePackage(appModules, '@deepseek-ai/dsh-base', { version: '0.2.2-rc.5' })
+    assert.equal(stockCoreRoots({ cliPath: cli, env: {} }).includes(appModules), true)
+    assert.equal(resolveDshVersion({ roots: [], cliPath: cli, env: {} }), '0.2.2-rc.5')
+    assert.equal(resolveDshVersion({ roots: [], cliPath: cli, env: { DSH_VERSION: '0.2.3-alpha.3' } }), '0.2.3-alpha.3')
   } finally { fs.rmSync(root, { recursive: true, force: true }) }
 })

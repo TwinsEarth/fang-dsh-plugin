@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 dsh-Fang contributors — see LICENSE-CORE.
-// 真机回归（v3.5.2）：面板「分身Core核心加速引擎」按钮在 accelerated.installed=true 时
+// 真机回归（v3.5.2，v3.12.3 更名为「内核引擎加速ing」）：面板按钮在 accelerated.installed=true 时
 // 必须真正发出 POST /fang/api/fork-core 并更新按钮状态；未安装时必须先弹确认，
 // 用户确认后才允许在同一次切档请求里安装加速核并修复。
 import test from 'node:test'
@@ -52,7 +52,7 @@ function makeHarness({
       return jsonResponse({ ...baseView, mode: body?.mode ?? 'stock', effectiveMode: body?.mode ?? 'stock', changed: true, updatedAt: new Date().toISOString(), updatedBy: 'panel' })
     }
     if (u.includes('/fang/api/fork-core')) return jsonResponse(baseView)
-    if (u.includes('/fang/api/status')) return jsonResponse({ ok: true, version: '3.5.3', role: 'mother', profileTag: 'test', tasks: { ready: 0, total: 0, max: 8, list: [], capacity: { slots: 7, limit: 5, used: 0 } }, forks: { total: 0, running: 0, max: 8, list: [] }, mother: { profile: 'desktop' } })
+    if (u.includes('/fang/api/status')) return jsonResponse({ ok: true, version: '3.5.3', role: 'mother', profileTag: 'test', restart: { available: true, redLineAutoAllowed: false }, tasks: { ready: 0, total: 0, max: 8, list: [], capacity: { slots: 7, limit: 5, used: 0 } }, forks: { total: 0, running: 0, max: 8, list: [] }, mother: { profile: 'desktop' } })
     if (u.includes('/fang/api/tasks')) return jsonResponse({ ok: true, tasks })
     if (u.includes('/fang/api/essence/list')) return jsonResponse({ ok: true, officialId: null, defaultId: null, essences: [], staleCount: 0 })
     if (u.includes('/fang/api/sessions')) return jsonResponse({ ok: true, sessions: [], total: 0, degraded: [] })
@@ -111,11 +111,11 @@ test('fork-core button: installed accelerated core → click sends POST and flip
   // 必须在落地后重新取节点，否则点到的是首帧旧节点（handler 里的闭包仍是 installed=false）。
   await waitFor(() => /^当前：/.test(doc.querySelector('[data-fk="fork-core"]')?.title ?? ''), { timeout: 5000 })
   const button = doc.querySelector('[data-fk="fork-core"]')
-  assert.match(button.textContent, /官方/, 'stock mode label must render first')
+  assert.equal(button.getAttribute('data-fork-core-mode'), 'stock', 'stock mode must be exposed first')
   button.click()
   const post = await waitFor(() => harness.calls.find((call) => call.url.includes('/fang/api/fork-core') && call.method === 'POST'))
   assert.equal(post.body?.mode, 'accelerated', 'click must request the accelerated core')
-  await waitFor(() => /一键加速/.test(doc.querySelector('[data-fk="fork-core"]')?.textContent ?? ''))
+  await waitFor(() => doc.querySelector('[data-fk="fork-core"]')?.getAttribute('data-fork-core-mode') === 'accelerated')
   harness.window.close()
 })
 
@@ -161,7 +161,7 @@ test('fork-core button: no accel install → warn, confirm, then install and swi
   assert.equal(post.body?.mode, 'accelerated', 'install must request the accelerated core')
   assert.equal(post.body?.install, true, 'install must be explicit')
   assert.equal(post.body?.confirmInstall, true, 'install must carry the user confirmation')
-  await waitFor(() => /一键加速/.test(doc.querySelector('[data-fk="fork-core"]')?.textContent ?? ''))
+  await waitFor(() => doc.querySelector('[data-fk="fork-core"]')?.getAttribute('data-fork-core-mode') === 'accelerated')
   harness.window.close()
 })
 
@@ -198,7 +198,7 @@ test('fork-core button: stale installed view + 409 missing → offers install re
   doc.querySelector('[data-fk="confirm-ok"]').click()
   const install = await waitFor(() => harness.calls.find((call) => call.url.includes('/fang/api/fork-core') && call.method === 'POST' && call.body?.install === true))
   assert.equal(install.body?.confirmInstall, true)
-  await waitFor(() => /一键加速/.test(doc.querySelector('[data-fk="fork-core"]')?.textContent ?? ''))
+  await waitFor(() => doc.querySelector('[data-fk="fork-core"]')?.getAttribute('data-fork-core-mode') === 'accelerated')
   harness.window.close()
 })
 
@@ -309,6 +309,86 @@ test('header: install stats unavailable renders em dashes instead of fake zeros'
   assert.match(installRow.textContent, /在线/)
   assert.match(installRow.textContent, /7日/)
   assert.match(installRow.textContent, /历史/)
+  harness.window.close()
+})
+
+test('v3.12.3 header: no version badge; danger actions sit right after the green derive button', async () => {
+  const harness = makeHarness()
+  mountConsole(harness)
+  const doc = harness.window.document
+  await waitFor(() => {
+    const node = doc.querySelector('.fh-actions .fh-danger-group')
+    return node?.querySelector('[data-fk="restart"]') ? node : null
+  }, { timeout: 5000 })
+  const head = doc.querySelector('.fang-head')
+  const actions = doc.querySelector('.fh-actions')
+  const danger = actions.querySelector('.fh-danger-group')
+  assert.equal(head.querySelector('.fh-version'), null, 'header version badge must be removed')
+  assert.doesNotMatch(head.textContent, /v?3\.5\.3/, 'header must not print the runtime version')
+  const derive = actions.querySelector('[data-fk="derive"]')
+  assert.ok(derive, 'green derive button must exist')
+  assert.ok(danger, 'danger action group must exist')
+  assert.equal(actions.lastElementChild, danger, 'danger group must be the last action cluster: ' + actions.outerHTML)
+  assert.ok(
+    derive.compareDocumentPosition(danger) & harness.window.Node.DOCUMENT_POSITION_FOLLOWING,
+    'danger group must be after the green derive button',
+  )
+  assert.match(head.textContent, /重启守卫/, 'restart guard stats must see data.restart: ' + head.textContent.slice(0, 800))
+  assert.ok(danger.querySelector('[data-fk="restart"]'), '重启母体 must live in the danger group: ' + danger.outerHTML)
+  assert.ok(danger.querySelector('[data-fk="host-panic"]'), '释放全部内存 must live in the danger group')
+  assert.deepEqual(
+    [...danger.querySelectorAll('button')].map((node) => node.getAttribute('data-fk')),
+    ['restart', 'host-panic'],
+    'restart precedes panic; both are to the right of the green button',
+  )
+  harness.window.close()
+})
+
+test('v3.12.3 fork panel: 内核引擎加速ing sits immediately after 进行中, never in the header', async () => {
+  const harness = makeHarness()
+  mountConsole(harness)
+  const doc = harness.window.document
+  const tools = await waitFor(() => {
+    const node = doc.querySelector('[data-zone="derived"] .panel-tools')
+    return node?.querySelector('[data-fk="fork-core"]') ? node : null
+  })
+  assert.match(tools.firstElementChild.textContent, /进行中/)
+  assert.equal(tools.children[1]?.getAttribute('data-fk'), 'fork-core', 'acceleration control must follow 进行中')
+  assert.equal(tools.children[1]?.textContent, '内核引擎加速ing')
+  assert.equal(tools.children[1]?.getAttribute('data-fork-core-mode'), 'stock')
+  assert.equal(doc.querySelector('.fang-head [data-fk="fork-core"]'), null, 'old header control must be gone')
+  assert.doesNotMatch(doc.querySelector('.fang-head').textContent, /分身Core核心加速引擎/)
+  harness.window.close()
+})
+
+test('v3.12.3 inbox: footer envelope seat is visually hidden but remains addressable', async () => {
+  const harness = makeHarness()
+  const registration = harness.registrations.find((item) => item.meta?.name === 'sidebar.footer.action')
+  assert.ok(registration, 'sidebar.footer.action slot must still be registered')
+  const element = typeof registration.render === 'function' ? registration.render({}) : registration.render
+  const host = harness.window.document.createElement('div')
+  harness.window.document.body.append(host)
+  element.props.mount(host)
+  const seat = await waitFor(() => host.querySelector('[data-fang-entry="decision-inbox"]'))
+  assert.equal(seat.hidden, true, 'envelope seat must be hidden')
+  assert.equal(seat.style.display, 'none', 'inline display:none must beat .fang-inbox-seat display')
+  assert.equal(harness.window.getComputedStyle(seat).display, 'none', 'seat must not paint')
+  harness.window.close()
+})
+
+test('v3.12.3 brand logo: red outer arch, black inner arch, gray base', async () => {
+  const harness = makeHarness()
+  mountConsole(harness)
+  const doc = harness.window.document
+  const mark = await waitFor(() => doc.querySelector('.fh-mark svg'))
+  assert.equal(mark.getAttribute('viewBox'), '0 0 64 60')
+  const fills = [...mark.querySelectorAll('path, rect')].map((node) => node.getAttribute('fill'))
+  assert.deepEqual(fills, ['#C81A1C', '#1D1D1F', '#8E8E8E'])
+  const iconSvg = fs.readFileSync(new URL('../icon.svg', import.meta.url), 'utf8')
+  assert.match(iconSvg, /#C81A1C/)
+  assert.match(iconSvg, /#1D1D1F/)
+  assert.match(iconSvg, /#8E8E8E/)
+  assert.match(iconSvg, /viewBox="0 0 64 64"/)
   harness.window.close()
 })
 

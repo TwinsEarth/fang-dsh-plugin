@@ -1108,17 +1108,23 @@ test('stale registry PID is killed only when its command line still proves the f
 
   // Matching stale row: node's command line carries the profile and port fallback.
   const matching = spawnChild(process.execPath, [FAKE_CLI, '--profile', 'web', '--port', '19999'], { stdio: 'ignore', windowsHide: true, env: { ...process.env, FAKE_DSH_MODE: 'ok' } })
-  await waitFor(() => matching.pid > 0)
-  writeJsonAtomic(path.join(dataRoot, 'forks.json'), {
-    at: new Date().toISOString(),
-    forks: [{ forkId: 'f-stale-match', homeDir, profile: 'web', port: 19999, pid: matching.pid, status: 'running' }],
-  })
-  const matched = newForkContext({ dataRoot })
-  const stopped = matched.service.stop('f-stale-match')
-  assert.equal(stopped.ok, true)
-  assert.equal(stopped.killed, true, 'matching stale PID must be killed')
-  assert.equal(await waitFor(() => !isPidAlive(matching.pid), { timeout: 10000 }), true)
-  matched.ctx.dispose()
+  try {
+    await waitFor(() => matching.pid > 0)
+    writeJsonAtomic(path.join(dataRoot, 'forks.json'), {
+      at: new Date().toISOString(),
+      forks: [{ forkId: 'f-stale-match', homeDir, profile: 'web', port: 19999, pid: matching.pid, status: 'running' }],
+    })
+    const matched = newForkContext({ dataRoot })
+    const stopped = matched.service.stop('f-stale-match')
+    assert.equal(stopped.ok, true)
+    assert.equal(stopped.killed, true, 'matching stale PID must be killed')
+    assert.equal(await waitFor(() => !isPidAlive(matching.pid), { timeout: 10000 }), true)
+    matched.ctx.dispose()
+  } finally {
+    // A failed stop must never leave the fake CLI alive: node --test would wait for it
+    // forever and the entire full-suite run would hang instead of reporting a failure.
+    try { matching.kill('SIGKILL') } catch { /* already gone */ }
+  }
 
   // Foreign stale row: same PID field, unrelated command line. Must survive.
   const foreign = spawnChild(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true })

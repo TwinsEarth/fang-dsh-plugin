@@ -46,24 +46,31 @@ export function parseNetstatEstablished(text, localPort, remotePort) {
   return rows
 }
 
-/** Parse lsof `-Fpcun` blocks into pid/uid/name records. */
+/** Parse lsof `-Fpcun` blocks into one pid/uid/name record per socket name. */
 export function parseLsofOwners(text) {
   const rows = []
   let current = null
+  const flush = () => {
+    if (!current) return
+    // lsof emits one `n` per file descriptor; a browser process commonly holds
+    // several connections to the same host. Keep every name, not just the last.
+    const names = current.names.length > 0 ? current.names : ['']
+    for (const name of names) rows.push({ pid: current.pid, uid: current.uid, name })
+  }
   for (const line of String(text ?? '').split(/\r?\n/)) {
     if (!line) continue
     const field = line[0]
     const value = line.slice(1)
     if (field === 'p') {
-      if (current) rows.push(current)
-      current = { pid: Number(value) || 0, uid: null, name: '' }
+      flush()
+      current = { pid: Number(value) || 0, uid: null, names: [] }
     } else if (current && field === 'u') {
       current.uid = Number(value)
     } else if (current && field === 'n') {
-      current.name = value
+      current.names.push(value)
     }
   }
-  if (current) rows.push(current)
+  flush()
   return rows
 }
 

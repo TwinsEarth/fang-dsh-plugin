@@ -39,12 +39,14 @@ try {
   const clientInPkg = path.join(pkgDir, 'client.js')
   check('client.js shipped', fs.existsSync(clientInPkg))
   if (fs.existsSync(clientInPkg)) {
-    // build 会把 `@local/dsh-fang` 重写为发布包名（PUBLISH_NAME）；按同样规则归一后比较
-    const expected = fs.readFileSync(path.join(ROOT, 'client.js'), 'utf8').split('@local/dsh-fang').join(pkg.name)
+    // build 会把本地包名重写为发布包名（PUBLISH_NAME）；按同样规则归一后比较
+    const expected = fs.readFileSync(path.join(ROOT, 'client.js'), 'utf8')
+      .split('@local/dsh-fang').join(pkg.name)
+      .split('@local/fang-dsh-plugin').join(pkg.name)
     const clientSource = fs.readFileSync(clientInPkg, 'utf8')
     check('client.js matches repo after publish rewrite', sha256(Buffer.from(expected)) === sha256(clientSource))
     check('client.js registers the published package id', clientSource.includes(`id: '${pkg.name}'`) || clientSource.includes(`id: "${pkg.name}"`))
-    check('client.js carries no local package id', !clientSource.includes('@local/dsh-fang'))
+    check('client.js carries no local package id', !clientSource.includes('@local/dsh-fang') && !clientSource.includes('@local/fang-dsh-plugin'))
     check('client half registers the Web panel slots', clientSource.includes("sidebar.panellist") && clientSource.includes("ctx.slots.inject('main'"))
   }
 

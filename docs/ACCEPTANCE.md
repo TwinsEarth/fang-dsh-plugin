@@ -19,4 +19,4 @@ Docker healthz 镜像（可选 secrets）→ `healthz --remote` 复核 npm/GitHu
 已知边界：
 - 容器探针（`FANG_CONTAINER_LIVE=1`）依赖 Windows AppContainer，Linux CI 只做模块导入兼容；
 - Docker 镜像只提供 `/healthz` 发布健康服务，不是完整 DSH/Electron 运行环境；
-- npm 包名是 `@twinsearth/fang-dsh-plugin`（仓库内本地 bundle 名 `@local/dsh-fang` 在构建时统一改写）。
+- npm 包名是 `@twinsearth/fang-dsh-plugin`（仓库根包名 `@local/fang-dsh-plugin`，构建时与旧别名 `@local/dsh-fang` 一并统一改写）。

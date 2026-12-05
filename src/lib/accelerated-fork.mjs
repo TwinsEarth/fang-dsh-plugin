@@ -22,7 +22,7 @@ export const FANG_NPM_BUNDLE = '@twinsearth/dsh-fang'
 /** Published npm package name of this repo's bundle (post-build name; not renamed by build). */
 export const FANG_PUBLISHED_BUNDLE = '@twinsearth/fang-dsh-plugin'
 function isFangBundle(bundle) {
-  return bundle === FANG_BUNDLE || bundle === FANG_NPM_BUNDLE || bundle === FANG_PUBLISHED_BUNDLE
+  return bundle === FANG_BUNDLE || bundle === '@local/fang-dsh-plugin' || bundle === FANG_NPM_BUNDLE || bundle === FANG_PUBLISHED_BUNDLE
 }
 export const ACCEL_BUNDLES_WITH_FANG = Object.freeze([...ACCEL_BUNDLES, FANG_BUNDLE])
 export const FANG_CHILD_PACKAGES = Object.freeze([
@@ -185,99 +185,105 @@ function accelExportFile(accelNodeModules, spec) {
   return fs.existsSync(file) ? file : null
 }
 
-/** True when two filesystem paths point at the same location (case-insensitive on Windows). */
-export function samePath(a, b) {
-  const left = path.resolve(String(a ?? ''))
-  const right = path.resolve(String(b ?? ''))
-  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right
-}
-
-/** Remove a directory symlink/junction without ever following it into its target. */
-function removeDirectoryLink(linkPath) {
-  try { fs.unlinkSync(linkPath); return true } catch (error) {
-    // Windows junctions are sometimes rejected by unlink; rmdir removes the link only.
+function samePath(a, b) {
+  const norm = (value) => {
+    let out = path.resolve(String(value ?? ''))
     if (process.platform === 'win32') {
-      try { fs.rmdirSync(linkPath); return true } catch { /* report below */ }
+      out = out.replace(/^\\\\\?\\/, '').toLowerCase()
     }
-    return false
+    return out
   }
+  return norm(a) === norm(b)
 }
 
-function isAliasStubDir(dir) {
-  const pkg = readJsonFile(path.join(dir, 'package.json'))
-  return pkg?.version === ALIAS_STUB_VERSION
-}
-
-/** Recreate the real entries of a replaced scope link, but never the alias stubs. */
-function restoreRealEntries(sourceDir, targetDir) {
-  let entries = []
-  try { entries = fs.readdirSync(sourceDir, { withFileTypes: true }) } catch { return }
-  fs.mkdirSync(targetDir, { recursive: true })
-  for (const entry of entries) {
-    if (entry.name === 'node_modules') continue
-    const src = path.join(sourceDir, entry.name)
-    const dst = path.join(targetDir, entry.name)
-    if (fs.existsSync(dst)) continue
-    let stat = null
-    try { stat = fs.statSync(src) } catch { continue }
-    if (stat.isDirectory()) {
-      if (isAliasStubDir(src)) continue
-      // A scope directory must be materialised one package at a time: linking the
-      // whole `@deepseek-ai` scope would put the mother profile back on the path.
-      if (entry.name.startsWith('@')) {
-        restoreRealEntries(src, dst)
-        continue
-      }
-      const linked = makeEntryJunction(src, dst)
-      if (linked.ok !== true) copyPackageDir(src, dst)
-    } else if (stat.isFile()) {
-      fs.mkdirSync(path.dirname(dst), { recursive: true })
-      fs.copyFileSync(src, dst)
-    }
+function removeDirectoryLink(linkPath) {
+  try {
+    fs.unlinkSync(linkPath)
+    return
+  } catch (error) {
+    // Windows directory junctions are reparse points; unlink normally works, but
+    // rmdir is the documented fallback and still removes only the link.
+    if (process.platform !== 'win32') throw error
+    fs.rmdirSync(linkPath)
   }
 }
 
 /**
- * v3.11.3: make sure a directory that receives fork writes is a real directory.
- *
- * The accelerated fork used to write alias stubs directly through a
- * `node_modules/@deepseek-ai` symlink/junction, which mutated the *mother*
- * profile and left stock DSH loading `0.0.0-fang-alias` packages on its next
- * start. A link is now broken first; with `preserveEntries`, the real packages
- * that lived behind the link are re-linked inside the new real directory.
- * @returns {{ok:boolean, reason?:string, path?:string, brokenLink?:boolean}}
+ * Make `dirPath` a real directory without ever following a link into its target.
+ * A linked directory is unlinked first; when `preserveEntries` is set, the
+ * non-stub entries are re-linked (directories) or copied (files) into the new
+ * real directory so the fork can still resolve the mother's real packages.
+ * @returns {{ok:boolean, created?:boolean, detached?:boolean, preserved?:number, error?:string, real?:string}}
  */
-export function ensureRealDirectory(dirPath, { preserveEntries = false } = {}) {
-  const raw = String(dirPath ?? '').trim()
-  if (!raw) return { ok: false, reason: 'empty-path' }
-  const target = path.resolve(raw)
-  try { fs.mkdirSync(path.dirname(target), { recursive: true }) } catch { /* parent may be a link; lstat below reports */ }
-  let stat = null
-  try { stat = fs.lstatSync(target, { throwIfNoEntry: false }) } catch { stat = null }
-  if (stat && stat.isSymbolicLink()) {
-    let linkTarget = ''
-    try { linkTarget = path.resolve(path.dirname(target), fs.readlinkSync(target)) } catch { linkTarget = '' }
-    if (!removeDirectoryLink(target)) return { ok: false, reason: 'unlink-failed', path: target }
-    fs.mkdirSync(target, { recursive: true })
-    if (preserveEntries && linkTarget) restoreRealEntries(linkTarget, target)
-    return { ok: true, path: target, brokenLink: true }
+function ensureRealDirectory(dirPath, { preserveEntries = false } = {}) {
+  const lexical = path.resolve(String(dirPath ?? ''))
+  let stat
+  try { stat = fs.lstatSync(lexical, { throwIfNoEntry: false }) } catch (error) {
+    return { ok: false, error: 'unreadable', detail: String(error?.message ?? error) }
   }
-  if (stat && !stat.isDirectory()) return { ok: false, reason: 'not-a-directory', path: target }
-  if (!stat) fs.mkdirSync(target, { recursive: true })
-  return { ok: true, path: target, brokenLink: false }
+  if (!stat) {
+    fs.mkdirSync(lexical, { recursive: true })
+    return { ok: true, created: true }
+  }
+  if (stat.isSymbolicLink()) {
+    let target = ''
+    let entries = []
+    if (preserveEntries) {
+      try {
+        target = fs.realpathSync(lexical)
+        entries = fs.readdirSync(lexical, { withFileTypes: true })
+      } catch (error) {
+        return { ok: false, error: 'unreadable-link', detail: String(error?.message ?? error) }
+      }
+    }
+    try { removeDirectoryLink(lexical) } catch (error) {
+      return { ok: false, error: 'unlink-failed', detail: String(error?.message ?? error) }
+    }
+    fs.mkdirSync(lexical, { recursive: true })
+    let preserved = 0
+    for (const entry of entries) {
+      const from = path.join(target, entry.name)
+      const to = path.join(lexical, entry.name)
+      try {
+        if (fs.statSync(from).isDirectory()) {
+          fs.symlinkSync(from, to, process.platform === 'win32' ? 'junction' : 'dir')
+        } else {
+          fs.copyFileSync(from, to)
+        }
+        preserved += 1
+      } catch { /* best effort; callers only require the stub names */ }
+    }
+    return { ok: true, detached: true, preserved }
+  }
+  let real
+  try { real = fs.realpathSync(lexical) } catch (error) {
+    return { ok: false, error: 'unresolvable', detail: String(error?.message ?? error) }
+  }
+  // A real directory can still sit below a linked ancestor (e.g. node_modules ->
+  // mother/node_modules). Writing through it would mutate the mother profile.
+  if (!samePath(real, lexical)) return { ok: false, error: 'linked-ancestor', real }
+  if (!stat.isDirectory()) return { ok: false, error: 'not-directory' }
+  return { ok: true }
 }
 
-/** Does an accelerated ESM entry expose a real `default` export? */
-export function hasDefaultExport(file) {
+function hasDefaultExport(file) {
   try {
     const text = fs.readFileSync(file, 'utf8')
-    return /\bexport\s+default\b/.test(text) || /\bmodule\.exports\s*=/.test(text)
+    return /\bexport\s+default\b/.test(text)
+      || /\bas\s+default\b/.test(text)
+      || /\bmodule\.exports\b/.test(text)
+      || /\bexports\.default\b/.test(text)
   } catch { return false }
 }
 
 /**
  * Write `@deepseek-ai/*` alias stub packages that re-export the accelerated modules.
- * @returns {{resolved:object[], unsupported:object[], stubCount:number}}
+ *
+ * The profile's `node_modules/@deepseek-ai` is often a junction to the mother profile
+ * (created by mirrorModuleTree). Writing a stub through that link lands in the mother
+ * profile and poisons its stock core on the next launch. Detach the scope first and
+ * write into a real directory owned by the fork.
+ * @returns {{resolved:object[], unsupported:object[], stubCount:number, scope?:object, error?:string}}
  */
 export function writeAliasStubs({ profileNodeModules = '', accelNodeModules = '', specs = [] } = {}) {
   const resolved = []
@@ -297,35 +303,43 @@ export function writeAliasStubs({ profileNodeModules = '', accelNodeModules = ''
     byPackage.get(name).push({ spec, sub, accelFile })
   }
   let stubCount = 0
-  const scopeDir = path.join(profileNodeModules, '@deepseek-ai')
-  const ensuredScope = ensureRealDirectory(scopeDir, { preserveEntries: true })
-  if (ensuredScope.ok !== true) {
-    return { resolved, unsupported, stubCount, error: 'alias-scope-not-real', detail: ensuredScope.reason }
+  let scope = null
+  if (byPackage.size > 0) {
+    const scopeDir = path.join(profileNodeModules, '@deepseek-ai')
+    scope = ensureRealDirectory(scopeDir, { preserveEntries: true })
+    if (scope.ok !== true) {
+      return { resolved, unsupported, stubCount, scope, error: `alias-scope-${scope.error ?? 'unavailable'}` }
+    }
   }
   for (const [name, entries] of byPackage) {
-    const stubDir = path.join(scopeDir, name)
-    const ensuredStub = ensureRealDirectory(stubDir)
-    if (ensuredStub.ok !== true) {
-      unsupported.push({ spec: `${DEEPSEEK_SCOPE}${name}`, reason: 'alias-stub-not-real', detail: ensuredStub.reason })
-      continue
+    const stubDir = path.join(profileNodeModules, '@deepseek-ai', name)
+    const stubRoot = ensureRealDirectory(stubDir)
+    if (stubRoot.ok !== true) {
+      return { resolved, unsupported, stubCount, scope, error: `alias-stub-${name}-${stubRoot.error ?? 'unavailable'}` }
     }
+    fs.mkdirSync(stubDir, { recursive: true })
     const exportsMap = {}
     for (const entry of entries) {
       const rel = entry.sub ? `${entry.sub.replace(/[\\/]/g, '_')}.js` : 'index.js'
       const file = path.join(stubDir, rel)
       const target = pathToFileURL(entry.accelFile).href
+      const hasDefault = hasDefaultExport(entry.accelFile)
       fs.mkdirSync(path.dirname(file), { recursive: true })
-      // v3.11.3: a namespace object is not a plugin. When the accelerated entry has a
-      // real default export, `export { default } from ...` keeps Cordis' plugin shape.
       writeFileAtomic(file,
         `// fang alias stub: ${entry.spec} -> ${ACCEL_SCOPE}${name}${entry.sub ? `/${entry.sub}` : ''}\n` +
-        (hasDefaultExport(entry.accelFile)
-          ? `export { default } from ${JSON.stringify(target)}\n`
-          : `import * as NS from ${JSON.stringify(target)}\n` + `export default NS\n`) +
-        `export * from ${JSON.stringify(target)}\n`)
+        (hasDefault
+          ? `// Re-export the plugin's real default. \`export default NS\` turned it into a\n` +
+            `// namespace object, which Cordis rejects as an invalid plugin at startup.\n` +
+            `export { default } from ${JSON.stringify(target)}\n` +
+            `export * from ${JSON.stringify(target)}\n`
+          : `// Library/subpath target has no default export; keep the namespace default\n` +
+            `// so named imports still work and Cordis can read \`apply\` when present.\n` +
+            `import * as NS from ${JSON.stringify(target)}\n` +
+            `export * from ${JSON.stringify(target)}\n` +
+            `export default NS\n`))
       exportsMap[entry.sub ? `./${entry.sub}` : '.'] = `./${rel}`
       stubCount += 1
-      resolved.push({ spec: entry.spec, accel: `${ACCEL_SCOPE}${name}${entry.sub ? `/${entry.sub}` : ''}` })
+      resolved.push({ spec: entry.spec, accel: `${ACCEL_SCOPE}${name}${entry.sub ? `/${entry.sub}` : ''}`, defaultExport: hasDefault })
     }
     writeFileAtomic(path.join(stubDir, 'package.json'), `${JSON.stringify({
       name: `${DEEPSEEK_SCOPE}${name}`,
@@ -335,7 +349,7 @@ export function writeAliasStubs({ profileNodeModules = '', accelNodeModules = ''
       exports: exportsMap,
     }, null, 2)}\n`)
   }
-  return { resolved, unsupported, stubCount }
+  return { resolved, unsupported, stubCount, scope }
 }
 
 /**
@@ -805,8 +819,10 @@ export function writeAcceleratedForkProfile(options = {}) {
   }
 
   const moduleDir = path.join(profileDir, 'node_modules')
-  const ensuredModules = ensureRealDirectory(moduleDir)
-  if (ensuredModules.ok !== true) return { ok: false, error: 'profile-node-modules-not-real', detail: ensuredModules.reason }
+  // Never inherit a whole-tree junction from an older profile: every write below
+  // (fang junction, copied plugin, alias stub) would land in the mother profile.
+  const moduleRoot = ensureRealDirectory(moduleDir)
+  if (moduleRoot.ok !== true) return { ok: false, error: `module-root-${moduleRoot.error ?? 'unavailable'}`, moduleDir, detail: moduleRoot }
   fs.mkdirSync(path.join(moduleDir, '@local'), { recursive: true })
   fs.mkdirSync(path.join(moduleDir, '@twinsearth'), { recursive: true })
   let alias = null

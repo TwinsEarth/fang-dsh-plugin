@@ -59,7 +59,7 @@ function fakeSourceProfile(root) {
     exports: { '.': './index.js', './client': './lib/client.js' },
     dsh: { client: { platform: 'web', inject: ['@deepseek-ai/dsh-client-locale'] } },
   })
-  fs.writeFileSync(path.join(pluginDir, 'index.js'), 'export function apply() {}\n')
+  fs.writeFileSync(path.join(pluginDir, 'index.js'), "import '@deepseek-ai/dsh-client-locale'\nexport function apply() {}\n")
   fs.mkdirSync(path.join(pluginDir, 'lib'), { recursive: true })
   fs.writeFileSync(path.join(pluginDir, 'lib', 'client.js'), "require('@deepseek-ai/dsh-client-locale')\n")
   return profileDir
@@ -116,7 +116,34 @@ test('forker.provision: essence-derived accelerated fork syncs the plugin surfac
   const forkPlugin = JSON.parse(fs.readFileSync(path.join(provisioned.profileDir, 'node_modules', 'third-party-plugin', 'package.json'), 'utf8'))
   assert.deepEqual(forkPlugin.dsh.client.inject, ['@twinsearth/dsh-client-locale'], 'inject declaration rewritten to the accelerated scope')
   const bundles = JSON.parse(fs.readFileSync(path.join(provisioned.profileDir, 'package.json'), 'utf8')).dsh.profile.bundles
-  assert.ok(bundles.includes('third-party-plugin') && bundles.includes('@local/dsh-fang'), bundles.join(','))
+  assert.ok(bundles.includes('third-party-plugin') && bundles.includes('@local/fang-dsh-plugin'), bundles.join(','))
+})
+
+test('forker.provision: pre-existing whole-tree node_modules junction is detached, never written through', () => {
+  const root = temp('fang-accel-link-')
+  const accel = fakeAccelInstall(root)
+  const sourceProfileDir = fakeSourceProfile(root)
+  const sourceModules = path.join(sourceProfileDir, 'node_modules')
+  writeJson(path.join(sourceModules, '@deepseek-ai', 'dsh-keep', 'package.json'), { name: '@deepseek-ai/dsh-keep', version: '0.2.2-rc.5' })
+  const homeDir = path.join(root, 'homes', 'f-link')
+  const profileDir = path.join(homeDir, 'profiles', 'accel-link')
+  fs.mkdirSync(profileDir, { recursive: true })
+  fs.symlinkSync(sourceModules, path.join(profileDir, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
+  const service = newService(root, accel.bin)
+  const provisioned = service.provision({
+    forkId: 'f-link',
+    homeDir,
+    profile: 'accel-link',
+    coreMode: 'accelerated',
+    sourceProfileDir,
+    nodeModulesSource: sourceModules,
+    cleanTemplate: false,
+  })
+  assert.equal(provisioned.ok, true, JSON.stringify(provisioned))
+  assert.equal(fs.lstatSync(path.join(profileDir, 'node_modules')).isSymbolicLink(), false, 'fork node_modules must be a real directory')
+  assert.equal(fs.existsSync(path.join(sourceModules, '@deepseek-ai', 'dsh-client-locale')), false, 'mother/source scope must not receive alias stubs')
+  assert.equal(fs.existsSync(path.join(sourceModules, '@deepseek-ai', 'dsh-keep', 'package.json')), true, 'mother/source packages are untouched')
+  assert.equal(fs.existsSync(path.join(profileDir, 'node_modules', '@deepseek-ai', 'dsh-client-locale', 'index.js')), true)
 })
 
 test('forker.provision: source profile without a resolvable accelerated tree fails explicitly (no silent minimal)', () => {

@@ -247,6 +247,10 @@ export function ensureEssenceRuntimePnpmConfig({ profileDir, modulesDir, sourceM
     nodeLinker,
     storeDir,
     packageImportMethod: 'copy',
+    // EB-38：运行态 profile 的 core 必须始终由 app.asar 提供；关闭 pnpm 的 peer 自动
+    // 安装，避免下一次插件更新/安装把 @deepseek-ai/dsh-* 0.2.1 重新装回运行态。
+    // 该设置只影响运行态 profile，不改母体供应链策略。
+    autoInstallPeers: 'false',
     // v3.1.11：元宝运行态是“用户显式更新插件”的交互场景，pnpm 11 默认的
     // minimumReleaseAge（供应链观察期）会把刚发布的自家插件判为过新：
     // ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION（3.1.10 / queue-journal 0.1.4 实测）。

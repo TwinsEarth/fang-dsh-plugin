@@ -1734,7 +1734,9 @@ test('decision center: external producer kinds map to attention defaults; yellow
     assert.equal(service.ingest({ ...base, title: 'w', kind: 'worker-deviation' }).ticket.level, 'yellow')
     const pjm = service.ingest({ ...base, title: 'pjm timeout', kind: 'pjm-timeout', timeoutMinutes: 0.01 })
     assert.equal(pjm.ticket.level, 'yellow')
-    assert.ok(pjm.ticket.waitDeadlineAt > Date.now(), 'PJM timeout ticket must have a wait deadline')
+    // Assert against ticket creation, not wall-clock after 5 ingests: the
+    // 0.01-minute window is 600 ms and a loaded suite can finish setup later.
+    assert.ok(pjm.ticket.waitDeadlineAt > pjm.ticket.createdAt, 'PJM timeout ticket must have a wait deadline after creation')
     assert.equal(pjm.ticket.expiresAt, null, 'wait deadline is not an archive expiry')
     // Arm the wait chain but never await it: the bounded poll below decides,
     // so a missed policy timer cannot hang the whole Node 22 suite.
