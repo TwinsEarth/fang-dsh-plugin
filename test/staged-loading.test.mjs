@@ -52,12 +52,65 @@ test('staged loading groups Fang, experimental and third-party client packages w
 
     const applied = applyForkStagedLoadingSurface(profileDir)
     assert.equal(applied.ok, true)
+    assert.equal(applied.modulesRepaired, false)
     const entries = JSON.parse(fs.readFileSync(path.join(profileDir, 'cordis.patch.yml'), 'utf8'))
     assert.equal(entries.filter(entry => entry.id === 'modules').length, 1)
     const modules = entries.find(entry => entry.id === 'modules')
     assert.equal(modules.config.keep, true)
     assert.deepEqual(modules.config.stagedLoading.map(stage => stage.delayMs), [30000, 60000, 100000])
     assert.ok(entries.some(entry => entry.id === 'existing'))
+  } finally {
+    fs.rmSync(profileDir, { recursive: true, force: true })
+  }
+})
+
+// v3.13.3：历史 profile 捕获可能带着 modules 的 disabled:true，被原样重放就会得到
+// 只有 2,877 字节裸壳的 index —— 没有 __ModuleLoader__，前端必然红屏。
+test('applyForkStagedLoadingSurface repairs a disabled modules row instead of replaying it', () => {
+  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fang-staged-repair-'))
+  try {
+    writeBundle(profileDir, '@twinsearth/fang-dsh-plugin',
+      ['@twinsearth/fang-dsh-plugin'],
+      ['@twinsearth/fang-dsh-plugin'])
+    writeFile(path.join(profileDir, 'package.json'), JSON.stringify({ name: 'fixture-profile' }))
+    writeFile(path.join(profileDir, 'cordis.patch.yml'), JSON.stringify([
+      { id: 'existing', name: '@twinsearth/dsh-client-ui-theme' },
+      { id: 'modules', config: { stagedLoading: [{ delayMs: 1, packages: ['old'] }] }, disabled: true },
+      { id: 'other', disabled: true },
+    ]))
+
+    const applied = applyForkStagedLoadingSurface(profileDir)
+    assert.equal(applied.ok, true)
+    assert.equal(applied.modulesRepaired, true)
+
+    const entries = JSON.parse(fs.readFileSync(path.join(profileDir, 'cordis.patch.yml'), 'utf8'))
+    const modules = entries.find(entry => entry.id === 'modules')
+    assert.equal(modules.disabled, false, 'modules must be enabled: a disabled row ships a bare index')
+    assert.deepEqual(modules.config.stagedLoading, applied.stagedLoading.stages)
+    assert.equal(entries.find(entry => entry.id === 'other').disabled, true, 'unrelated rows stay untouched')
+    assert.ok(entries.some(entry => entry.id === 'existing'))
+  } finally {
+    fs.rmSync(profileDir, { recursive: true, force: true })
+  }
+})
+
+test('applyForkStagedLoadingSurface repairs modules even when no stage bundles resolve', () => {
+  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fang-staged-empty-'))
+  try {
+    writeFile(path.join(profileDir, 'package.json'), JSON.stringify({ name: 'fixture-profile' }))
+    writeFile(path.join(profileDir, 'cordis.patch.yml'), JSON.stringify([
+      { id: 'modules', config: { keep: true }, disabled: true },
+    ]))
+
+    const applied = applyForkStagedLoadingSurface(profileDir)
+    assert.equal(applied.ok, true)
+    assert.equal(applied.skipped, 'no-stage-packages')
+    assert.equal(applied.modulesRepaired, true)
+
+    const entries = JSON.parse(fs.readFileSync(path.join(profileDir, 'cordis.patch.yml'), 'utf8'))
+    const modules = entries.find(entry => entry.id === 'modules')
+    assert.equal(modules.disabled, false)
+    assert.equal(modules.config.keep, true, 'repair must not drop the existing config')
   } finally {
     fs.rmSync(profileDir, { recursive: true, force: true })
   }

@@ -712,15 +712,30 @@ export function applyForkStagedLoadingSurface(profileDir, cliPath = '', coreScop
       ? String(coreScope).trim()
       : resolveCoreScope({ profileDir, roots, fallback: DEFAULT_CORE_SCOPE })
     const staged = buildStagedLoadingConfig(profileDir, cliPath, scope)
-    if (staged.stages.length === 0) return { ok: true, skipped: 'no-stage-packages', stagedLoading: staged }
     const modulesEntry = entries.find((entry) => String(entry?.id ?? '') === 'modules')
+    /**
+     * v3.13.3 加固：modules 就是注入 `__ModuleLoader__` / `__DSH_BOOT__` 的客户端模块系统。
+     * 历史 profile 捕获可能把它连同 `disabled: true` 一起存下来，fang 以前只合并
+     * `config.stagedLoading`、原样保留禁用位 —— 结果是 index 只下发 2,877 字节裸壳，
+     * 前端必然报 `bootstrap facade is missing` / `Failed to load plugins`。
+     * 分阶段加载本身也只在模块系统启用时才有意义，所以这里无条件修复这一位。
+     */
+    let modulesRepaired = false
+    if (modulesEntry && modulesEntry.disabled === true) {
+      modulesEntry.disabled = false
+      modulesRepaired = true
+    }
+    if (staged.stages.length === 0) {
+      if (modulesRepaired) fs.writeFileSync(patchFile, `${JSON.stringify(entries, null, 2)}\n`, 'utf8')
+      return { ok: true, skipped: 'no-stage-packages', stagedLoading: staged, modulesRepaired }
+    }
     if (modulesEntry) {
       modulesEntry.config = { ...(modulesEntry.config ?? {}), stagedLoading: staged.stages }
     } else {
       entries.push({ id: 'modules', config: { stagedLoading: staged.stages } })
     }
     fs.writeFileSync(patchFile, `${JSON.stringify(entries, null, 2)}\n`, 'utf8')
-    return { ok: true, stagedLoading: staged }
+    return { ok: true, stagedLoading: staged, modulesRepaired }
   } catch (error) {
     return { ok: false, error: String(error?.message ?? error) }
   }
@@ -1665,7 +1680,10 @@ function applyForkExperimentalSurface(profileDir, { roots = [], coreScope = DEFA
       try {
         const safe = collector.text.replace(/([?&])token=[^&#\s]*/gi, '$1token=<redacted>')
         ensureDir(path.dirname(startupLogFile))
-        fs.writeFileSync(startupLogFile, `# ${reason}\n${safe}`, 'utf8')
+        // v3.13.3：诊断文件必须自证“到底有没有输出”。05:31 那次启动失败只留下一个
+        // `exited`，既没有 fork-startup.log 也没有任何子进程输出，事后无从判断。
+        const head = `# ${reason}\n# output-bytes=${collector.text.length} tails=${collector.lines.length}`
+        fs.writeFileSync(startupLogFile, `${head}\n${safe}`, 'utf8')
       } catch {
         /* best effort: diagnostics must never mask the original failure */
       }
@@ -1856,7 +1874,12 @@ function applyForkExperimentalSurface(profileDir, { roots = [], coreScope = DEFA
     // 避免实验性 patch 重写时丢掉 modules 配置。
     rec.stagedLoadingSurface = applyForkStagedLoadingSurface(rec.profileDir, cliPath, compatCoreScope)
     if (rec.stagedLoadingSurface.ok !== true) audit(AUDIT.FORK_CREATED, { forkId, stagedLoadingSurfaceError: rec.stagedLoadingSurface.error })
-    else audit(AUDIT.FORK_CREATED, { forkId, stagedLoadingStages: rec.stagedLoadingSurface.stagedLoading?.counts ?? [] })
+    else audit(AUDIT.FORK_CREATED, {
+      forkId,
+      stagedLoadingStages: rec.stagedLoadingSurface.stagedLoading?.counts ?? [],
+      // v3.13.3：modules 若带着历史禁用位，这里会强制改回启用并留痕。
+      ...(rec.stagedLoadingSurface.modulesRepaired === true ? { modulesDisabledRepaired: true } : {}),
+    })
     writeForkMetaOf(rec)
     // 广播新 token：首次派生 = 生成，重启 = 刷新；订阅者拿到的是「当前 token」，
     // 不是「进程就绪」信号（进程就绪以 fang/fork-started 为准）。
@@ -2125,7 +2148,8 @@ function applyForkExperimentalSurface(profileDir, { roots = [], coreScope = DEFA
 
       child.once('error', (e) => {
         if (rec.child && rec.child !== child) {
-          finishStale({ ok: false, error: 'spawn-error', message: msgOf(e), log: collector.tail(20) })
+          dumpStartupLog(`stale-spawn-error childPid=${child.pid ?? 'none'} currentChildPid=${rec.child.pid ?? 'none'} message=${msgOf(e)}`)
+          finishStale({ ok: false, error: 'spawn-error', message: msgOf(e), staleExit: true, pid: child.pid ?? null, log: collector.tail(20) })
           return
         }
         rec.running = false
@@ -2136,7 +2160,10 @@ function applyForkExperimentalSurface(profileDir, { roots = [], coreScope = DEFA
         rec.exit = { kind: 'crash', code: null, message: msgOf(e) }
         releaseReserved()
         persist()
-        finish({ ok: false, error: 'spawn-error', message: msgOf(e), log: collector.tail(20) })
+        // v3.13.3：spawn 阶段异常以前不落盘，只在返回值里带 log —— 一旦调用方
+        // 只看到错误码（面板/日志截断），现场就彻底丢了。
+        dumpStartupLog(`spawn-error message=${msgOf(e)}`)
+        finish({ ok: false, error: 'spawn-error', message: msgOf(e), pid: child.pid ?? null, outputBytes: collector.text.length, log: collector.tail(20) })
       })
 
       child.once('exit', (code, signal) => {
@@ -2155,7 +2182,26 @@ function applyForkExperimentalSurface(profileDir, { roots = [], coreScope = DEFA
           && ['create-job-failed', 'job-limit-failed', 'create-process-failed', 'job-assign-failed', 'resume-failed'].includes(String(jobObject.error ?? ''))
         const exitInfo = classifyExit(code, signal)
         if (rec.child && rec.child !== child) {
-          finishStale({ ok: false, error: 'exited', code: exitInfo.code, signal, kind: exitInfo.kind, log: collector.tail(20) })
+          /**
+           * v3.13.3 修复：上一个子进程的迟到退出同样必须落盘证据。
+           * 以前这条分支直接 finishStale 结算，既不 dump 启动日志也不带 pid，
+           * 于是用户端只剩一个 `runtime-spawn-failed: exited`；05:31 那次就是这样，
+           * run/fork-startup.log 的 mtime 还停在前一次退出。现在记录 stale-exit +
+           * 当时真正在跑的子进程 pid + 输出字节数，失败现场至少可回溯。
+           */
+          dumpStartupLog(`stale-exit code=${exitInfo.code} signal=${signal} kind=${exitInfo.kind} childPid=${child.pid ?? 'none'} currentChildPid=${rec.child.pid ?? 'none'}`)
+          finishStale({
+            ok: false,
+            error: 'exited',
+            staleExit: true,
+            code: exitInfo.code,
+            signal,
+            kind: exitInfo.kind,
+            pid: child.pid ?? null,
+            currentChildPid: rec.child.pid ?? null,
+            outputBytes: collector.text.length,
+            log: collector.tail(20),
+          })
           return
         }
         rec.exit = exitInfo
@@ -2230,8 +2276,8 @@ function applyForkExperimentalSurface(profileDir, { roots = [], coreScope = DEFA
           }
         }
         finish(helperLaunchFailed
-          ? { ok: false, error: 'spawn-error', code: exitInfo.code, signal, kind: exitInfo.kind, jobObject, log: collector.tail(20) }
-          : { ok: false, error: 'exited', code: exitInfo.code, signal, kind: exitInfo.kind, log: collector.tail(20) })
+          ? { ok: false, error: 'spawn-error', code: exitInfo.code, signal, kind: exitInfo.kind, jobObject, pid: child.pid ?? null, outputBytes: collector.text.length, log: collector.tail(20) }
+          : { ok: false, error: 'exited', code: exitInfo.code, signal, kind: exitInfo.kind, pid: child.pid ?? null, outputBytes: collector.text.length, log: collector.tail(20) })
       })
 
       timer = setTimeout(() => {

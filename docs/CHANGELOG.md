@@ -1,3 +1,29 @@
+## v3.13.3（2026-12-06）
+**主题：代码级加固与 Bug 修复 —— `modules` 禁用位强制修复（消除 index 裸壳红屏）+ 启动失败必留证据**
+
+### 背景
+- 用户报告「启动元主 Web 失败」：`runtime-failed · runtime-spawn-failed: exited`，随后页面红屏。
+- 实测定位：元主运行态 profile 的 `cordis.patch.yml` 里 `{id: "modules", disabled: true}`。`modules` 即注入 `__ModuleLoader__` / `__DSH_BOOT__` 的客户端模块系统，被禁用时 index 只有 **2,877 字节**裸壳、无注入，前端必报 `web boot: window.__ModuleLoader__ bootstrap facade is missing` / `Failed to load plugins`；同一 profile 仅把该位改回启用，页面即变为 **47,826 字节**且注入齐全（未激活告警由 4 条降为 3 条，`client-hmr` 不再 pending）。
+- 该禁用位来自元主 overlay 的早期捕获。`applyForkStagedLoadingSurface` 过去只合并 `config.stagedLoading`、原样保留 `disabled`，于是每次启动都重放"模块系统关闭"。
+- 同一轮排查还暴露诊断缺口：`05:31` 那次 spawn 失败在 `run/fork-startup.log`、`audit.jsonl`、`run/job-object.log` 三处都没有记录，只剩一个 `exited`。源码确认 `finishStale`（陈旧子进程迟到退出）路径不落启动日志。
+
+### 变更
+- **加固：`modules` 禁用位强制修复**（`src/plugins/forker.mjs` `applyForkStagedLoadingSurface`）：写入分阶段加载配置时，若 `modules` 行带着 `disabled: true` 一律改回 `false` 并返回 `modulesRepaired`；即使没有任何 stage 包可解析（原提前返回分支）也会修复并落盘。审计 `fork-created` 增记 `modulesDisabledRepaired`。
+- **修复：失败现场必须留证据**（`forker.mjs`）：陈旧子进程的迟到退出（`finishStale`）与 spawn 阶段异常（`error` 事件）现在都会写 `run/fork-startup.log`，头部固定带 `# output-bytes=N tails=M`，并标注 `stale-exit` / `stale-spawn-error`、退出码与两个 pid。
+- **修复：错误信息补证据**（`src/plugins/orchestrator.mjs`）：`runtime-spawn-failed` 追加 `pid`、`stale-exit=true`、`output-bytes`；此前三者都没有，只剩一个 `exited`。
+- **返回结构**：spawn 失败结果统一带 `pid` 与 `outputBytes`（陈旧路径另带 `staleExit`、`currentChildPid`）。
+
+### 新增测试
+- `test/staged-loading.test.mjs`：`modules` 带 `disabled: true` 时被修复且配置不丢；无 stage 包的 profile 同样修复；无关条目的 `disabled` 不被波及。
+- `test/forker.test.mjs`：崩溃退出必须留下 `fork-startup.log`（含 `# output-bytes=` 与子进程 stderr），并回报 pid 与输出字节数。
+
+### 边界
+- 只修复"模块系统被关闭"这一确定会红屏的状态，不改变分阶段加载的包清单与阈值，也不改宿主编发策略。
+- 仅在失败路径增加落盘与字段，成功路径的行为、端口分配、Job Object 语义、鉴权与路由均不变。
+- 运行态随宿主退出而终止是 Job Object `kill-on-close` 的正常结果，不是本版本修复对象；本版本只保证这类现场可回溯。
+
+---
+
 ## v3.13.1（2026-12-06）
 **主题：启动路径去同步阻塞 —— 文件桥 ACL 检查与 AI key DPAPI 恢复移出宿主事件循环关键路径**
 

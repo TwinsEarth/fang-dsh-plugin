@@ -7178,12 +7178,16 @@ export function apply(ctx, config) {
         // v3.1.33：把真实 errno 与启动规格带进错误信息，避免只剩一个笼统的 spawn-error。
         const detail = started.message ? ` message=${started.message}` : ''
         const spec = started.spec ? ` spec=${started.spec.command} ${(started.spec.args ?? []).join(' ')}` : ''
+        // v3.13.3：失败现场自带证据 —— pid / 输出字节数 / 是否只是上一个子进程的迟到退出。
+        const pidInfo = started.pid ? ` pid=${started.pid}` : ''
+        const stale = started.staleExit === true ? ' stale-exit=true' : ''
+        const bytes = Number.isFinite(started.outputBytes) ? ` output-bytes=${started.outputBytes}` : ''
         const logTail = Array.isArray(started.log) && started.log.length > 0
           ? ` log=${String(started.log.slice(-3).join(' | ')).slice(0, 400)}`
           : ''
         throw new Error(
           `runtime-spawn-failed: ${started.error ?? 'unknown'} (forkId=${forkId}, homeDir=${homeDir}, profile=essence-runtime)`
-          + detail + spec + logTail,
+          + detail + spec + pidInfo + stale + bytes + logTail,
         )
       }
       return {
