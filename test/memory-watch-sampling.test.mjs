@@ -19,6 +19,15 @@ test('browser watchdog skips CDP when the sample window has not elapsed', () => 
   assert.match(orchestrator, /cdpSampled: cdpDue && cdpOk/)
 })
 
+test('fresh process snapshots share one tree index and both watchdogs reject overlap', () => {
+  assert.match(orchestrator, /const processIndex = freshTable \? createProcessTreeIndex\(table\.rows\) : null/)
+  assert.match(orchestrator, /recordForkMemory\(task, rootPid, table, processIndex\)/)
+  assert.match(orchestrator, /browserWatchdogTick\(table, \{ freshTable, processIndex \}\)/)
+  assert.match(orchestrator, /currentForkCommitMB\(table\.rows, processIndex\)/)
+  assert.match(orchestrator, /const memoryWatchdogTick = createAsyncOverlapGuard\(runMemoryWatchdogTick\)/)
+  assert.match(orchestrator, /const hostWatchdogTick = createAsyncOverlapGuard\(runHostWatchdogTick\)/)
+})
+
 test('host memory is sampled every tick even when no fork or browser exists', () => {
   assert.doesNotMatch(orchestrator, /const active = \[\.\.\.tasks\.values\(\), \.\.\.runtimeBrowsers\.values\(\)\]\.some/)
   assert.match(orchestrator, /A DSH host can OOM without any child/)

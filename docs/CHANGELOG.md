@@ -1,3 +1,33 @@
+## v3.13.0（2026-12-05）
+**主题：元主 & 分身 Web 系统性能、内存管理与参数配置优化：进程树单次共享索引、双看门狗异步防重入、慢变接口 60 秒慢通道、面板销毁清理**
+
+### 性能与内存
+- **进程树单次共享索引**：`createProcessTreeIndex(rows)` 一次建立 `byParent` / `byPid`；`selectProcessTree(rows, rootPid, index)` 支持复用外部索引，未传索引时保持原有独立调用方式。`byPid` 保留重复 PID 的第一行，匹配旧 `rows.find()` 语义；深度优先顺序、缺失根、环去重与汇总行为不变。
+- **编排器接线**：fresh process table 上只建一次 `processIndex`，贯穿 `recordForkMemory()`、`browserWatchdogTick()`、`currentForkCommitMB()`；cached-table tick 不建新索引，中间 tick 只做 liveness 与到期 CDP 的原逻辑不变。
+- **双看门狗异步防重入**：新增 `createAsyncOverlapGuard(run)`；`memoryWatchdogTick` / `hostWatchdogTick` 执行体分别改名为 `runMemoryWatchdogTick` / `runHostWatchdogTick`，对外由 guard 包装。重叠调用返回 `{ ok: true, skipped: 'busy' }`，成功与异常均经 `finally` 释放。目的是防止慢 PowerShell/CIM、CDP 或浏览器关闭跨周期叠加，不降低采样频率。
+- **面板销毁清理**：`destroy()` 失效旧 `refreshSeq`，清理 toast、提醒归档、modal 归档与 derive ticker，遍历清理 `S.noticeTimers`，清空 `S.forkSessions` 与 `forkSeq`。
+
+### 母体 Web 参数
+- **慢变接口慢通道**：新增 `SLOW_POLL_EVERY = 4`，仅 `fork-core` 与 `install-stats` 每 4 个后台 silent 周期（60 秒）请求一次；首次非 silent 刷新与手动刷新始终拉全量，其余七类母体接口仍按 15 秒周期刷新。
+- **请求量**：四个后台周期的九类接口请求数由 36 降为 30（-6，-16.67%）；两个慢变接口各由 4 降为 1，其余七类各保持 4。
+- **状态不被误覆盖**：慢通道未请求的周期以 `null` 占位，处理阶段不覆盖 `S.forkCore` / `S.installStats`，不会把“本周期跳过”写成网络错误。
+
+### 未采用的候选
+- **SVG 图标模板缓存**：21 对 JSDOM 样本配对中位改善 6.5883 ms，95% 区间 `[0.6988, 10.3396]` ms，下界未过预登记 1 ms 门槛，REJECT，已从生产与测试树撤回。
+- **Windows 完整内存探针慢变缓存**：11 对稳态样本配对中位改善 67.4725 ms，区间 `[25.4195, 90.9841]` ms，下界未过预登记 50 ms 门槛，REJECT，`readSystemMemory()` 保持原样。
+
+### 参数与安全边界
+- `memoryWatchIntervalMs` 15000、`memoryProcessScanIntervalMs` 30000、`browserCdpSampleIntervalMs` 15000 全部不变。
+- Host JS heap 1024/1536/2048 MB、session footprint 3000/3600/3900 MB、单 session 文件 200/300/500 MB 阈值全部不变。
+- 未新增用户侧配置项；身份与角色边界不变：分身识别后后台刷新不请求任何 `/fang/api/*` 母体接口。
+
+### 验证
+- 全量串行回归：tests 1722 / pass 1709 / fail 0 / skipped 3 / todo 10（516.8s）。
+- 生产进程树微基准：基线 17.9739 ms → 生产 0.7842 ms，配对中位改善 16.9979 ms，区间 `[15.4462, 18.0110]` ms，ACCEPT。
+- Web 慢通道与渲染非劣性：请求量 36→30；渲染配对中位改善 2.2926 ms，区间 `[-0.7360, 6.3758]` ms，下界优于 -5 ms 非劣性边界，PASS；DOM 完整哈希一致。
+
+---
+
 ## v3.12.3（2026-12-03）
 **主题：瓮城品牌标识与母体/分身头部布局收敛：红拱黑拱灰基座 logo、头部去版本号、危险操作并入绿色派生按钮右侧、加速核移入分身区、隐藏右下角信封**
 

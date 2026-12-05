@@ -82,6 +82,7 @@ window.__ModuleLoader__.load({
     const ESSENCE_CAPACITY_SLOTS = 6   // 元主物理槽位硬上限
     const ESSENCE_CAPACITY_LIMIT = 3   // 元主默认配额
     const POLL_MS = 15000           // v3.9.2：5s→15s，降低母体状态/内存接口的轮询压力
+    const SLOW_POLL_EVERY = 4       // 加速核/安装统计每 4 个后台周期（60s）刷新；手动刷新始终拉全量
     const ACTIVE_SESSION_LIMIT = 7     // 元主展开后默认显示的会话条数
     const MAX_TITLE = 40
     // v3.8.5：客户端硬上限。所有来自 API 的集合/预览进入 UI 前先裁剪，
@@ -1987,6 +1988,7 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
       let renderQueued = false
       let refreshingLock = false
       let refreshSeq = 0
+      let silentPollSeq = 0
       let pollTimer = 0
       let toastTimer = 0
       let toastArchiveTimer = 0
@@ -2217,6 +2219,7 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
           return
         }
         refreshingLock = true
+        const includeSlow = options.manual || !options.silent || (++silentPollSeq % SLOW_POLL_EVERY === 0)
         const seq = ++refreshSeq
         if (options.manual) { S.refreshing = true; schedule() }
         try {
@@ -2227,9 +2230,9 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
             api('/fang/api/essence/list').catch((error) => ({ status: 0, body: null, diagnostic: { message: String(error?.message ?? error) } })),
             api('/fang/api/approvals').catch((error) => ({ status: 0, body: null, diagnostic: { message: String(error?.message ?? error) } })),
             api('/fang/api/forks/supervision').catch((error) => ({ status: 0, body: null, diagnostic: { message: String(error?.message ?? error) } })),
-            api('/fang/api/fork-core').catch((error) => ({ status: 0, body: null, diagnostic: { message: String(error?.message ?? error) } })),
+            includeSlow ? api('/fang/api/fork-core').catch((error) => ({ status: 0, body: null, diagnostic: { message: String(error?.message ?? error) } })) : Promise.resolve(null),
             api('/fang/api/safe-mode').catch((error) => ({ status: 0, body: null, diagnostic: { message: String(error?.message ?? error) } })),
-            api('/fang/api/install-stats').catch((error) => ({ status: 0, body: null, diagnostic: { message: String(error?.message ?? error) } })),
+            includeSlow ? api('/fang/api/install-stats').catch((error) => ({ status: 0, body: null, diagnostic: { message: String(error?.message ?? error) } })) : Promise.resolve(null),
           ])
           if (!alive || seq !== refreshSeq) return
           if (supervisionRes.status === 200 && supervisionRes.body?.ok) {
@@ -2284,20 +2287,24 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
 
           if (safeModeRes.status === 200 && safeModeRes.body) S.safeMode = { state: 'ready', data: safeModeRes.body, error: '', at: Date.now() }
           else S.safeMode = { state: 'error', data: null, error: safeModeRes.body?.error || (safeModeRes.status ? 'http-' + safeModeRes.status : 'network'), at: Date.now() }
-          if (forkCoreRes.status === 200 && forkCoreRes.body && forkCoreRes.body.ok !== false) {
-            S.forkCore = { state: 'ready', data: forkCoreRes.body, error: '', at: Date.now() }
-          } else {
-            S.forkCore = { ...S.forkCore, state: 'error', error: forkCoreRes.body?.error || (forkCoreRes.status ? 'http-' + forkCoreRes.status : 'network') }
+          if (forkCoreRes) {
+            if (forkCoreRes.status === 200 && forkCoreRes.body && forkCoreRes.body.ok !== false) {
+              S.forkCore = { state: 'ready', data: forkCoreRes.body, error: '', at: Date.now() }
+            } else {
+              S.forkCore = { ...S.forkCore, state: 'error', error: forkCoreRes.body?.error || (forkCoreRes.status ? 'http-' + forkCoreRes.status : 'network') }
+            }
           }
-          if (installStatsRes.status === 200 && installStatsRes.body) {
-            S.installStats = installStatsRes.body.ok === false
-              ? { state: 'error', data: installStatsRes.body, error: installStatsRes.body.error || 'install-stats-unavailable', at: Date.now() }
-              : { state: 'ready', data: installStatsRes.body, error: '', at: Date.now() }
-          } else {
-            S.installStats = {
-              ...S.installStats, state: 'error',
-              error: installStatsRes.body?.error || (installStatsRes.status ? 'http-' + installStatsRes.status : 'network'),
-              at: Date.now(),
+          if (installStatsRes) {
+            if (installStatsRes.status === 200 && installStatsRes.body) {
+              S.installStats = installStatsRes.body.ok === false
+                ? { state: 'error', data: installStatsRes.body, error: installStatsRes.body.error || 'install-stats-unavailable', at: Date.now() }
+                : { state: 'ready', data: installStatsRes.body, error: '', at: Date.now() }
+            } else {
+              S.installStats = {
+                ...S.installStats, state: 'error',
+                error: installStatsRes.body?.error || (installStatsRes.status ? 'http-' + installStatsRes.status : 'network'),
+                at: Date.now(),
+              }
             }
           }
 
@@ -4274,12 +4281,21 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
         getModal: () => S.modal,
         updateLinkTarget: (value) => { S.link = { ...S.link, target: value } },
         refreshAll: async () => { await Promise.all([refresh({ manual: true }), loadMirror(true)]) },
+        ...(window.__FANG_TEST_HOOK__ ? { __refresh: refresh, __state: S } : {}),
         destroy: () => {
           alive = false
+          refreshSeq += 1
           unlockScroll()
           if (pollTimer) window.clearInterval(pollTimer)
           if (toastTimer) window.clearTimeout(toastTimer)
+          if (toastArchiveTimer) window.clearTimeout(toastArchiveTimer)
+          if (noticeArchiveTimer) window.clearTimeout(noticeArchiveTimer)
+          if (modalArchiveTimer) window.clearTimeout(modalArchiveTimer)
           if (deriveTicker) window.clearInterval(deriveTicker)
+          for (const timer of S.noticeTimers.values()) window.clearTimeout(timer)
+          S.noticeTimers.clear()
+          S.forkSessions.clear()
+          forkSeq.clear()
           window.removeEventListener('fang:notice', onFangNotice)
           window.removeEventListener('fang:mother-portal', onMotherPortal)
           unsubscribe()
@@ -9406,6 +9422,7 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
         __mountOverlayToggle: mountOverlayToggle,
         __overlaysHidden: overlaysHidden,
         __setOverlaysHidden: setOverlaysHidden,
+        __createConsole: createConsole,
       })
     }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildProcessTableScript, evaluateMemoryGuard, memoryGuardDefaults, parsePowerShellJson, parseProcessCreationDate, readProcessIdentity, readProcessTable, selectProcessTree, sumProcessTree } from '../src/lib/memory-guard.mjs'
+import { buildProcessTableScript, createAsyncOverlapGuard, createProcessTreeIndex, evaluateMemoryGuard, memoryGuardDefaults, parsePowerShellJson, parseProcessCreationDate, readProcessIdentity, readProcessTable, selectProcessTree, sumProcessTree } from '../src/lib/memory-guard.mjs'
 
 test('memory guard refuses when Windows CommitFree is below threshold', () => {
   const memory = { ok: true, supported: true, commitLimitMB: 32476, commitFreeMB: 1024 }
@@ -33,6 +33,47 @@ test('process tree selection includes descendants, not siblings', () => {
   assert.equal(total.workingSetMB, 300)
   assert.equal(total.commitMB, 600)
   assert.deepEqual([...total.pids].sort((a, b) => a - b), [10, 11, 12])
+})
+
+test('process tree index preserves order, first duplicate, missing roots and cycles', () => {
+  const rows = [
+    { pid: 10, ppid: 1, commitMB: 100, workingSetMB: 50, tag: 'first' },
+    { pid: 10, ppid: 1, commitMB: 999, workingSetMB: 999, tag: 'duplicate' },
+    { pid: 11, ppid: 10, commitMB: 200, workingSetMB: 100 },
+    { pid: 12, ppid: 11, commitMB: 300, workingSetMB: 150 },
+    { pid: 21, ppid: 20, commitMB: 21, workingSetMB: 21 },
+    { pid: 31, ppid: 32, commitMB: 31, workingSetMB: 31 },
+    { pid: 32, ppid: 31, commitMB: 32, workingSetMB: 32 },
+  ]
+  const index = createProcessTreeIndex(rows)
+  assert.deepEqual(selectProcessTree(rows, 10, index), [rows[0], rows[2], rows[3]])
+  assert.deepEqual(selectProcessTree(rows, 20, index), [rows[4]], 'missing root still exposes its recorded descendants')
+  assert.deepEqual(selectProcessTree(rows, 31, index).map((row) => row.pid), [31, 32], 'cycle is visited once')
+  assert.deepEqual(selectProcessTree(rows, 0, index), [])
+})
+
+test('async overlap guard skips a concurrent sample and releases after success/error', async () => {
+  const gates = []
+  let calls = 0
+  const guarded = createAsyncOverlapGuard(async (value) => {
+    calls += 1
+    await new Promise((resolve) => gates.push(resolve))
+    if (value === 'fail') throw new Error('sample-failed')
+    return value
+  })
+  const first = guarded('first')
+  assert.deepEqual(await guarded('overlap'), { ok: true, skipped: 'busy' })
+  assert.equal(calls, 1)
+  gates.shift()()
+  assert.equal(await first, 'first')
+  const failing = guarded('fail')
+  gates.shift()()
+  await assert.rejects(failing, /sample-failed/)
+  const last = guarded('last')
+  gates.shift()()
+  assert.equal(await last, 'last')
+  assert.equal(calls, 3)
+  assert.throws(() => createAsyncOverlapGuard(null), /run must be a function/)
 })
 
 test('CIM CreationDate parses ISO, WMI /Date(ms)/ and numeric epoch', () => {

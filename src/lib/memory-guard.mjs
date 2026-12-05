@@ -371,15 +371,24 @@ export async function readProcessIdentity(pid) {
   }
 }
 
-/** Select a root PID and all descendants from a process table. */
-export function selectProcessTree(rows, rootPid) {
-  const root = Number(rootPid)
-  if (!Number.isInteger(root) || root <= 0) return []
+/** Build one reusable PID/parent index for a process-table snapshot. */
+export function createProcessTreeIndex(rows) {
   const byParent = new Map()
+  const byPid = new Map()
   for (const row of Array.isArray(rows) ? rows : []) {
     if (!byParent.has(row.ppid)) byParent.set(row.ppid, [])
     byParent.get(row.ppid).push(row)
+    // Keep rows.find()'s first-row semantics if a malformed table repeats a PID.
+    if (!byPid.has(row.pid)) byPid.set(row.pid, row)
   }
+  return { byParent, byPid }
+}
+
+/** Select a root PID and all descendants from a process table. */
+export function selectProcessTree(rows, rootPid, index = null) {
+  const root = Number(rootPid)
+  if (!Number.isInteger(root) || root <= 0) return []
+  const resolved = index ?? createProcessTreeIndex(rows)
   const out = []
   const stack = [root]
   const seen = new Set()
@@ -387,9 +396,9 @@ export function selectProcessTree(rows, rootPid) {
     const pid = stack.pop()
     if (seen.has(pid)) continue
     seen.add(pid)
-    const row = rows.find((item) => item.pid === pid)
+    const row = resolved.byPid.get(pid)
     if (row) out.push(row)
-    for (const child of byParent.get(pid) ?? []) stack.push(child.pid)
+    for (const child of resolved.byParent.get(pid) ?? []) stack.push(child.pid)
   }
   return out
 }
@@ -400,6 +409,17 @@ export function sumProcessTree(tree) {
     count: tree.length,
     workingSetMB: tree.reduce((n, row) => n + row.workingSetMB, 0),
     commitMB: tree.reduce((n, row) => n + row.commitMB, 0),
+  }
+}
+
+/** Skip overlapping async samples; always release the gate after success/error. */
+export function createAsyncOverlapGuard(run) {
+  if (typeof run !== 'function') throw new TypeError('run must be a function')
+  let busy = false
+  return async (...args) => {
+    if (busy) return { ok: true, skipped: 'busy' }
+    busy = true
+    try { return await run(...args) } finally { busy = false }
   }
 }
 

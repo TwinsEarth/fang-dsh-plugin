@@ -29,7 +29,7 @@ import { ensureInstallSnapshot } from '../lib/install-snapshot.mjs'
 import { exportVault, importVault, readVault } from '../../vault/lib/vault.mjs'
 import { installGlobalRedline } from '../lib/global-redline.mjs'
 import { DEFAULT_FORBIDDEN_ROOTS, DEFAULT_FANG_DATA_ROOT, assertDataPath, isPathInside, workspaceForFork } from '../lib/data-isolation.mjs'
-import { evaluateMemoryGuard, evaluatePagefileSingleFork, isPagefileMissing, killProcessTree, memoryGuardDefaults, readProcessTable, readProcessIdentity, readSystemMemory, selectProcessTree, sumProcessTree } from '../lib/memory-guard.mjs'
+import { evaluateMemoryGuard, evaluatePagefileSingleFork, isPagefileMissing, killProcessTree, memoryGuardDefaults, readProcessTable, readProcessIdentity, readSystemMemory, createAsyncOverlapGuard, createProcessTreeIndex, selectProcessTree, sumProcessTree } from '../lib/memory-guard.mjs'
 import { resolveMemoryThresholds } from '../lib/memory-policy.mjs'
 import { hashCommandLine, matchesProcessIdentity } from '../lib/process-identity.mjs'
 import { compactTaskSessions, compactLegacySessions } from '../lib/session-compaction.mjs'
@@ -2333,8 +2333,8 @@ export function apply(ctx, config) {
     } catch { /* diagnostics only */ }
   }
 
-  const recordForkMemory = async (task, rootPid, table) => {
-    const tree = sumProcessTree(selectProcessTree(table.rows, rootPid))
+  const recordForkMemory = async (task, rootPid, table, processIndex = null) => {
+    const tree = sumProcessTree(selectProcessTree(table.rows, rootPid, processIndex))
     if (!tree.count) return null
     const list = memorySamples.get(task.taskId) ?? []
     list.push({ at: nowMs(), ...tree })
@@ -2463,7 +2463,7 @@ export function apply(ctx, config) {
     })
   }
 
-  const browserWatchdogTick = async (table, { freshTable = true } = {}) => {
+  const browserWatchdogTick = async (table, { freshTable = true, processIndex = null } = {}) => {
     if (cfg.managedBrowser !== true || process.platform !== 'win32') return
     const now = nowMs()
     const cdpIntervalMs = Math.max(15000, Number(cfg.browserCdpSampleIntervalMs) || 15000)
@@ -2483,7 +2483,7 @@ export function apply(ctx, config) {
       // On cached-table ticks, only browsers whose CDP window elapsed need work.
       if (!freshTable && !cdpDue) continue
       const tree = freshTable
-        ? sumProcessTree(selectProcessTree(table.rows, browser.pid))
+        ? sumProcessTree(selectProcessTree(table.rows, browser.pid, processIndex))
         : {
             pids: Array.isArray(browser.last?.pids) ? browser.last.pids : [],
             count: Number(browser.last?.count) || 0,
@@ -2677,19 +2677,20 @@ export function apply(ctx, config) {
    * `rows` is the shared process table snapshot used by the 15s host gate and
    * the pre-spawn gate, so accounting cannot diverge between them.
    */
-  const currentForkCommitMB = (rows) => {
+  const currentForkCommitMB = (rows, processIndex = null) => {
     if (!Array.isArray(rows)) return { forkCommitMB: 0, browserCommitMB: 0, totalMB: 0 }
+    const index = processIndex ?? createProcessTreeIndex(rows)
     let forkCommitMB = 0
     let browserCommitMB = 0
     for (const task of tasks.values()) {
       if (task.status === TASK_STATUS.ARCHIVED || task.status === TASK_STATUS.FAILED) continue
       if (Number(task.pid) > 0) {
-        forkCommitMB += sumProcessTree(selectProcessTree(rows, Number(forker()?.status?.(task.taskId)?.pid ?? task.pid))).commitMB
+        forkCommitMB += sumProcessTree(selectProcessTree(rows, Number(forker()?.status?.(task.taskId)?.pid ?? task.pid), index)).commitMB
       }
-      if (task.browser?.pid) browserCommitMB += sumProcessTree(selectProcessTree(rows, Number(task.browser.pid))).commitMB
+      if (task.browser?.pid) browserCommitMB += sumProcessTree(selectProcessTree(rows, Number(task.browser.pid), index)).commitMB
     }
     for (const runtime of runtimeBrowsers.values()) {
-      if (runtime.browser?.pid) browserCommitMB += sumProcessTree(selectProcessTree(rows, Number(runtime.browser.pid))).commitMB
+      if (runtime.browser?.pid) browserCommitMB += sumProcessTree(selectProcessTree(rows, Number(runtime.browser.pid), index)).commitMB
     }
     return { forkCommitMB, browserCommitMB, totalMB: forkCommitMB + browserCommitMB }
   }
@@ -2733,7 +2734,7 @@ export function apply(ctx, config) {
     }
   }
 
-  const memoryWatchdogTick = async () => {
+  const runMemoryWatchdogTick = async () => {
     if (cfg.memoryWatchdog !== true || process.platform !== 'win32') return
     const running = [...tasks.values()].filter((task) => task.status === TASK_STATUS.READY || task.status === TASK_STATUS.RUNNING)
     const hasBrowser = [...tasks.values(), ...runtimeBrowsers.values()].some((task) => task.browser?.pid)
@@ -2744,13 +2745,14 @@ export function apply(ctx, config) {
     })
     if (!table.ok) return
     const freshTable = table.cached !== true
+    const processIndex = freshTable ? createProcessTreeIndex(table.rows) : null
     if (freshTable) {
       for (const task of running) {
         const rootPid = Number(forker()?.status?.(task.taskId)?.pid ?? task.pid)
-        if (rootPid > 0) await recordForkMemory(task, rootPid, table)
+        if (rootPid > 0) await recordForkMemory(task, rootPid, table, processIndex)
       }
     }
-    await browserWatchdogTick(table, { freshTable })
+    await browserWatchdogTick(table, { freshTable, processIndex })
     // On a cached tick only liveness and due CDP samples run; memory thresholds
     // are evaluated on the next fresh full-table snapshot.
     if (!freshTable) return
@@ -2758,7 +2760,7 @@ export function apply(ctx, config) {
     const memory = rememberMemory(await readSystemMemory())
     notePagefile(memory, 'memory-watchdog')
     if (memory.ok && Number(memory.commitLimitMB) > 0) {
-      const totals = currentForkCommitMB(table.rows)
+      const totals = currentForkCommitMB(table.rows, processIndex)
       const forkCommitMB = totals.forkCommitMB
       const browserCommitMB = totals.browserCommitMB
       const total = totals.totalMB
@@ -2815,6 +2817,8 @@ export function apply(ctx, config) {
     writeWatchdog()
   }
 
+  const memoryWatchdogTick = createAsyncOverlapGuard(runMemoryWatchdogTick)
+
   let lastHostWarnAt = 0
   let lastHostSevereAt = 0
   let lastCommitWarnAt = 0
@@ -2859,7 +2863,7 @@ export function apply(ctx, config) {
     if (decision.gate === true) audit('session-footprint-emergency', evidence)
     return footprint
   }
-  const hostWatchdogTick = async () => {
+  const runHostWatchdogTick = async () => {
     if (process.platform !== 'win32' || hostPanic) return
     // v3.8.14: Host JS heap and session body are sampled even when the
     // PowerShell/CIM memory probe fails. CommitFree alone missed the V8 heap
@@ -2958,6 +2962,8 @@ export function apply(ctx, config) {
       await hostEmergency('commit-free-emergency', { safe: true, allTasks: true })
     }
   }
+
+  const hostWatchdogTick = createAsyncOverlapGuard(runHostWatchdogTick)
 
   /**
    * Record the spawned process's CreationDate + CommandLine hash. Orphan cleanup uses
