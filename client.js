@@ -971,11 +971,20 @@ window.__ModuleLoader__.load({
         node.appendChild(svg('circle', { cx: 12, cy: 12, r: 8.5, stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-dasharray': '38 12' }))
         return node
       },
-      gate: (size = 26, color = TOKENS.red) => {
-        const node = svg('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', focusable: 'false' })
-        node.appendChild(svg('path', { d: 'M4.25 20V11.5a7.75 7.75 0 0 1 15.5 0V20', stroke: color, 'stroke-width': 1.9 }))
-        node.appendChild(svg('path', { d: 'M9.5 20v-5.5a2.5 2.5 0 0 1 5 0V20', stroke: 'currentColor', 'stroke-width': 1.8 }))
-        node.appendChild(svg('path', { d: 'M2.75 20h18.5', stroke: 'currentColor', 'stroke-width': 1.8, opacity: 0.55 }))
+      // v3.12.3：品牌 logo（红拱 / 黑拱 / 灰基座），按参考图 667×627 实测比例换算到 64×60。
+      // 用 fill 而非 stroke，拱环厚度固定，缩到 14px 仍能看出「瓮城」轮廓。
+      gate: (size = 26, color = '#C81A1C') => {
+        const height = Math.round((size * 60 / 64) * 100) / 100
+        const node = svg('svg', { width: size, height, viewBox: '0 0 64 60', fill: 'none', 'aria-hidden': 'true', focusable: 'false' })
+        node.appendChild(svg('path', {
+          d: 'M7 55.5V26.4a25 25 0 0 1 50 0v29.1H51.2V26.4a19.2 19.2 0 0 0-38.4 0v29.1Z',
+          fill: color, 'fill-rule': 'evenodd',
+        }))
+        node.appendChild(svg('path', {
+          d: 'M19.1 55.5V32.2a12.9 12.9 0 0 1 25.8 0v23.3h-4.6V32.2a8.3 8.3 0 0 0-16.6 0v23.3Z',
+          fill: '#1D1D1F', 'fill-rule': 'evenodd',
+        }))
+        node.appendChild(svg('rect', { x: 0.7, y: 55, width: 62.6, height: 4.2, rx: 1.6, fill: '#8E8E8E' }))
         return node
       },
     }
@@ -1013,7 +1022,7 @@ window.__ModuleLoader__.load({
     // ── v3.3.2：宿主浮窗总开关 ─────────────────────────────────────────────
     // 决策中继 FAB/面板、红色告警、收件箱抽屉/遮罩、Mother 浮窗、通知与弹层
     // 都挂在宿主 DOM 上；这里只切一个 html[data-fang-overlays] 属性，CSS 统一隐藏，
-    // 不销毁状态（再显示时原样回来）。开关按钮本身在宿主侧栏/面板头，不会被隐藏。
+    // 不销毁状态（再显示时原样回来）。开关按钮本身只在面板头，不会被隐藏。
     const OVERLAY_HIDDEN_KEY = 'fang.overlays.hidden'
     const OVERLAY_HIDDEN_ATTR = 'data-fang-overlays'
     function overlaysHidden() {
@@ -1101,11 +1110,11 @@ window.__ModuleLoader__.load({
 .fang-head{display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:22px;
   border:1px solid var(--f-border);background:rgba(255,255,255,.9);backdrop-filter:blur(18px) saturate(1.4);
   box-shadow:var(--f-shadow-panel);flex:0 0 auto}
-.fh-brand{display:flex;align-items:center;gap:10px;min-width:0}
+.fh-brand{display:flex;align-items:center;gap:10px;min-width:0;flex:0 0 auto}
 .fh-mark{width:38px;height:38px;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;
-  background:linear-gradient(180deg,#FFF7F8,#FFECEF);border:1px solid rgba(200,16,46,.16);color:#8E1022;flex:0 0 auto}
-.fh-titles{display:flex;flex-direction:column;gap:0;min-width:0}
-.fh-title{font-size:23px;font-weight:700;letter-spacing:-.022em;line-height:28px;margin:0;color:var(--f-text)}
+  background:#fff;border:1px solid rgba(16,17,20,.08);box-shadow:0 1px 2px rgba(16,17,20,.05);color:#8E1022;flex:0 0 auto}
+.fh-titles{display:flex;flex-direction:column;gap:0;min-width:0;flex:0 0 auto}
+.fh-title{font-size:23px;font-weight:700;letter-spacing:-.022em;line-height:28px;margin:0;color:var(--f-text);white-space:nowrap}
 .fh-sub{font-size:10.5px;letter-spacing:.06em;color:var(--f-text-4);line-height:14px;white-space:nowrap}
 .fh-stats-stack{display:flex;flex-direction:column;gap:3px;min-width:0;flex:0 1 auto}
 .fh-stats{display:inline-flex;align-items:center;gap:1px;margin-left:4px;padding:3px;border:1px solid var(--f-border);
@@ -1124,7 +1133,9 @@ window.__ModuleLoader__.load({
 .stat-dot{width:6px;height:6px;border-radius:50%;background:currentColor;flex:0 0 auto}
 .stat-sep{width:1px;height:13px;background:var(--f-border);flex:0 0 auto}
 .fh-actions{display:flex;align-items:center;gap:6px;margin-left:auto;flex-wrap:wrap;justify-content:flex-end}
+.fh-danger-group{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto}
 @media (max-width:1240px){.fh-stats-stack{order:3;width:100%;margin:0}.fh-stats{width:100%;margin:0}.fang-head{flex-wrap:wrap}.fh-actions{margin-left:0;width:100%;justify-content:flex-start}}
+@media (max-width:1500px) and (min-width:1241px){.fang-head{flex-wrap:wrap}.fh-stats-stack{order:3;width:100%;margin:0}.fh-stats{width:100%;margin:0}.fh-actions{margin-left:auto;flex:1 1 auto;justify-content:flex-end}}
 
 /* Buttons */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;padding:0 13px;
@@ -1225,7 +1236,7 @@ window.__ModuleLoader__.load({
 .mother-control{display:flex;align-items:center;gap:10px;padding:9px 10px;border:1px solid var(--f-border);
   border-radius:14px;background:var(--f-surface-2)}
 .mother-control-mark{width:30px;height:30px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;
-  background:linear-gradient(180deg,#FFF7F8,#FFECEF);border:1px solid rgba(200,16,46,.14);color:#8E1022;flex:0 0 auto}
+  background:#fff;border:1px solid rgba(16,17,20,.08);color:#8E1022;flex:0 0 auto}
 .mother-control-main{min-width:0;flex:1 1 auto;display:flex;flex-direction:column;gap:1px}
 .mother-control-title{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12.5px;font-weight:600;color:var(--f-text)}
 .mother-control-sub{font-size:10.5px;color:var(--f-text-4);line-height:15px}
@@ -4538,6 +4549,59 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
       palette.querySelector('button')?.focus()
     }
 
+    // v3.12.3：加速核控件从 Header 移入分身区「进行中」之后；文案固定为「内核引擎加速ing」，
+    // 当前档位通过 variant / title / data-fork-core-mode 表达。
+    function renderForkCoreControl(S, app) {
+      const fc = S.forkCore?.data ?? null
+      const mode = fc?.mode === 'accelerated' ? 'accelerated' : 'stock'
+      const installed = fc?.accelerated?.installed === true
+      const installing = S.forkCoreInstalling === true
+      const node = button('内核引擎加速ing', {
+        variant: mode === 'accelerated' ? 'primary' : 'quiet', size: 'sm', icon: icon('power', 14),
+        busy: installing, disabled: installing, spin: installing,
+        'aria-label': '内核引擎加速ing：' + (mode === 'accelerated' ? '一键加速' : '官方'),
+        title: installing
+          ? '正在安装加速核；完成前请保持宿主运行'
+          : (installed
+            ? '当前：' + (mode === 'accelerated' ? '一键加速' : '官方') + '。非热更新：切换后需重新打开分身 Web（或重新派生）才生效；母体与元主始终官方 core。'
+            : (mode === 'accelerated'
+              ? '加速核未安装：' + (fc?.accelerated?.error ?? 'accelerated-cli-missing') + '。点击可切回官方 core；安装加速核后可再切回一键加速。'
+              : '加速核未安装：' + (fc?.accelerated?.error ?? 'accelerated-cli-missing') + '。点击可安装并修复。')),
+        onClick: async () => {
+          const current = S.forkCore?.data ?? fc
+          const currentMode = current?.mode === 'accelerated' ? 'accelerated' : 'stock'
+          const currentNext = currentMode === 'accelerated' ? 'stock' : 'accelerated'
+          const currentInstalled = current?.accelerated?.installed === true
+          if (currentNext === 'accelerated' && !currentInstalled) {
+            app.notify('warn', '内核引擎加速ing：加速核未安装（' + (current?.accelerated?.error ?? 'accelerated-cli-missing') + '）', '可安装加速核并自动修复；设置未改变')
+            app.confirmAcceleratedInstall(current)
+            return
+          }
+          try {
+            const res = await api('/fang/api/fork-core', { method: 'POST', body: JSON.stringify({ mode: currentNext }) })
+            if (res.status === 200 && res.body?.ok !== false) {
+              S.forkCore = { state: 'ready', data: res.body, error: '', at: Date.now() }
+              app.notify('ok', '内核引擎加速ing：已切换为「' + (currentNext === 'accelerated' ? '一键加速' : '官方') + '」· 重新打开分身 Web 生效')
+              app.render(true)
+            } else if (res.status === 409 && res.body?.error === 'accelerated-cli-missing') {
+              const repairView = {
+                ...(current ?? {}),
+                accelerated: res.body?.accelerated ?? current?.accelerated ?? {},
+              }
+              app.notify('warn', '内核引擎加速ing：加速核未安装（accelerated-cli-missing）', '可安装加速核并自动修复；设置未改变')
+              app.confirmAcceleratedInstall(repairView)
+            } else {
+              app.notify('warn', '内核引擎加速ing：' + (res.body?.error ?? '切换失败'))
+            }
+          } catch (error) { app.notify('warn', '内核引擎加速ing：' + String(error?.message ?? error)) }
+        },
+        fk: 'fork-core', dataBtnId: 'M-09',
+      })
+      node.setAttribute('data-fork-core-mode', mode)
+      node.setAttribute('data-fork-core-installed', installed ? '1' : '0')
+      return node
+    }
+
     function renderHeader(S, app) {
       const data = S.status.data
       const restart = data?.restart
@@ -4545,7 +4609,6 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
       const quotaFull = !cap.deriveEnabled || cap.headroom <= 0
       const reasonId = 'fang-quota-reason'
       const archivedCount = S.tasks.items.filter((task) => String(task.status) === 'archived').length
-      const version = data?.version ? 'v' + String(data.version).replace(/^v/, '') : ''
 
       return h('header', { class: 'fang-head', role: 'banner', 'data-zone': 'header' },
         h('div', { class: 'fh-brand' },
@@ -4572,11 +4635,7 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
               onClick: () => app.reviewSafeMode(),
               fk: 'safe-mode-reset',
             })
-            : button('释放全部内存', {
-              variant: 'danger-quiet', size: 'sm',
-              title: '全局 Panic：关闭所有托管浏览器 → 停所有分身 → 清 PID/token → 全部隔离 → Safe Mode',
-              onClick: () => app.confirmPanic(), fk: 'host-panic',
-            }),
+            : null,
           restart?.available && restart.redLineAutoAllowed
             ? chip('warn', '红灯自动放行', {
               title: 'strictRedLine=false：auto 授权模式下红灯可被策略自动放行。这只到决策层；execution.executed 恒为 false，真正重启仍由外部 supervisor 的 armed 清单决定。',
@@ -4602,64 +4661,11 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
               variant: 'quiet', size: 'sm', icon: icon(hidden ? 'eyeOff' : 'eye', 14),
               title: hidden
                 ? '显示瓮城在宿主的所有浮窗（决策浮标、红色告警、收件箱、Mother、弹层）'
-                : '一键隐藏瓮城在宿主的所有浮窗；偏好会记住，侧栏底部同样可切换',
+                : '一键隐藏瓮城在宿主的所有浮窗；偏好会记住',
               onClick: () => { toggleOverlays(); app.render(true) },
               fk: 'overlay-toggle', dataBtnId: 'M-07',
             })
           })(),
-          (() => {
-            const fc = S.forkCore?.data ?? null
-            const mode = fc?.mode === 'accelerated' ? 'accelerated' : 'stock'
-            const installed = fc?.accelerated?.installed === true
-            const installing = S.forkCoreInstalling === true
-            return button(installing ? '正在安装加速核…' : (mode === 'accelerated' ? '分身Core核心加速引擎：一键加速' : '分身Core核心加速引擎：官方'), {
-              variant: mode === 'accelerated' ? 'primary' : 'quiet', size: 'sm', icon: icon('power', 14),
-              busy: installing, disabled: installing, spin: installing,
-              title: installing
-                ? '正在安装加速核；完成前请保持宿主运行'
-                : (installed
-                  ? '当前：' + (mode === 'accelerated' ? '一键加速' : '官方') + '。非热更新：切换后需重新打开分身 Web（或重新派生）才生效；母体与元主始终官方 core。'
-                  : (mode === 'accelerated'
-                    ? '加速核未安装：' + (fc?.accelerated?.error ?? 'accelerated-cli-missing') + '。点击可切回官方 core；安装加速核后可再切回一键加速。'
-                    : '加速核未安装：' + (fc?.accelerated?.error ?? 'accelerated-cli-missing') + '。点击可安装并修复。')),
-              onClick: async () => {
-                const current = S.forkCore?.data ?? fc
-                const currentMode = current?.mode === 'accelerated' ? 'accelerated' : 'stock'
-                const currentNext = currentMode === 'accelerated' ? 'stock' : 'accelerated'
-                const currentInstalled = current?.accelerated?.installed === true
-                if (currentNext === 'accelerated' && !currentInstalled) {
-                  app.notify('warn', '分身Core核心加速引擎：加速核未安装（' + (current?.accelerated?.error ?? 'accelerated-cli-missing') + '）', '可安装加速核并自动修复；设置未改变')
-                  app.confirmAcceleratedInstall(current)
-                  return
-                }
-                try {
-                  const res = await api('/fang/api/fork-core', { method: 'POST', body: JSON.stringify({ mode: currentNext }) })
-                  if (res.status === 200 && res.body?.ok !== false) {
-                    S.forkCore = { state: 'ready', data: res.body, error: '', at: Date.now() }
-                    app.notify('ok', '分身Core核心加速引擎：已切换为「' + (currentNext === 'accelerated' ? '一键加速' : '官方') + '」· 重新打开分身 Web 生效')
-                    app.render(true)
-                  } else if (res.status === 409 && res.body?.error === 'accelerated-cli-missing') {
-                    const repairView = {
-                      ...(current ?? {}),
-                      accelerated: res.body?.accelerated ?? current?.accelerated ?? {},
-                    }
-                    app.notify('warn', '分身Core核心加速引擎：加速核未安装（accelerated-cli-missing）', '可安装加速核并自动修复；设置未改变')
-                    app.confirmAcceleratedInstall(repairView)
-                  } else {
-                    app.notify('warn', '分身Core核心加速引擎：' + (res.body?.error ?? '切换失败'))
-                  }
-                } catch (error) { app.notify('warn', '分身Core核心加速引擎：' + String(error?.message ?? error)) }
-              },
-              fk: 'fork-core', dataBtnId: 'M-09',
-            })
-          })(),
-          restart?.available
-            ? button('重启母体', {
-              variant: 'danger-quiet', size: 'sm', icon: icon('power', 14),
-              title: '红色风险：先看影响 → 在分身确认 → 二次确认后放行（不会在无 supervisor 时偷偷退出）',
-              onClick: () => void app.openRestartDialog(), fk: 'restart', dataBtnId: 'M-08',
-            })
-            : null,
           button(`消息 (${S.messageInbox.length})`, {
             variant: 'quiet', size: 'sm', icon: icon('inbox', 14),
             title: '消息收件箱：所有关闭/超时的弹窗与提醒都在这里；置顶提醒 3 秒内自动归档',
@@ -4706,8 +4712,23 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
               void app.deriveQuick()
             },
             fk: 'derive',
-          })),
-        version ? h('span', { class: 'fh-version', title: '母体版本' }, version) : null)
+          }),
+          h('div', { class: 'fh-danger-group', 'data-zone': 'danger-actions' },
+            restart?.available
+              ? button('重启母体', {
+                variant: 'danger-quiet', size: 'sm', icon: icon('power', 14),
+                title: '红色风险：先看影响 → 在分身确认 → 二次确认后放行（不会在无 supervisor 时偷偷退出）',
+                onClick: () => void app.openRestartDialog(), fk: 'restart', dataBtnId: 'M-08',
+              })
+              : null,
+            S.safeMode?.data?.safeMode
+              ? null
+              : button('释放全部内存', {
+                variant: 'danger-quiet', size: 'sm',
+                title: '全局 Panic：关闭所有托管浏览器 → 停所有分身 → 清 PID/token → 全部隔离 → Safe Mode',
+                onClick: () => app.confirmPanic(), fk: 'host-panic',
+              }))),
+        )
     }
 
     // ── 全局提示（派生结果 / 动作结果 / 接口错误）───────────────────────────
@@ -5567,6 +5588,7 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
           }, icon('arrowUp', 15))),
         h('div', { class: 'panel-tools' },
           h('span', null, `进行中 ${active.filter((item) => !['failed', 'stopped', 'archived'].includes(String(item.status))).length}`),
+          renderForkCoreControl(S, app),
           h('span', { class: 'spacer' }),
           h('span', null, `临时 ${temporary.length} · 存档 ${archived.length}`),
           h('span', { class: 'spacer' }),
@@ -8096,6 +8118,10 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
         title: '决策收件箱', 'aria-label': '决策收件箱',
         onClick: (event) => { event.preventDefault(); event.stopPropagation(); open() },
       }, icon('inbox', 17), badge)
+      // v3.12.3：按 UI 反馈隐藏右下角的小信封入口；节点与点击能力保留，Header 的
+      // 「消息 (n)」和「收件箱」仍是可见入口，避免破坏既有收件箱回归与宿主 tab 打开路径。
+      button.hidden = true
+      button.style.display = 'none'
       host.replaceChildren(button)
       const render = () => {
         const n = store.unread()
@@ -9537,16 +9563,6 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
           label: '收件箱',
         }, () => React.createElement(DomMount, {
           mount: (host) => mountInboxSeat(host, inbox, openInbox),
-          style: { display: 'inline-flex', alignItems: 'center' },
-        }))))
-        // v3.3.2：宿主浮窗总开关（侧栏底部常驻，面板头另有一个入口）。
-        disposers.push(ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
-          name: 'sidebar.footer.action',
-          id: 'fang-overlay-toggle',
-          order: 78,
-          label: '浮窗',
-        }, () => React.createElement(DomMount, {
-          mount: (host) => mountOverlayToggle(host),
           style: { display: 'inline-flex', alignItems: 'center' },
         }))))
         return () => {

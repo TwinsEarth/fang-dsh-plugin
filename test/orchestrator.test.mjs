@@ -1295,6 +1295,7 @@ test('orchestrator: 打开元主必须带着 homeDir/profile 调 spawn（回归�
     assert.ok(lastSpawn, '必须调用 spawn')
     assert.ok(String(lastSpawn.homeDir ?? '').length > 0, 'spawn 必须显式带 homeDir')
     assert.equal(lastSpawn.profile, 'essence-runtime')
+    assert.equal(lastSpawn.resetCrashLoop, true, '显式启动必须复位 crash-loop 闩锁（EB-40）')
     assert.equal(started.sandboxHome, lastSpawn.homeDir)
     const running = mirror.listEssences().essences.find((item) => item.id === essence.id)
     assert.equal(running.runtime.running, true, '运行中必须暴露 runtime.running=true（用于显示「停止」）')
@@ -2623,6 +2624,48 @@ test('orchestrator: autostartForks respawns stopped tasks, skips archived/runnin
   }
 })
 
+test('orchestrator: stock autostart prunes mother alias stubs even without reprovision', async () => {
+  const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'fang-stock-prune-'))
+  const mother = path.join(dataRoot, 'mother-profile')
+  fs.mkdirSync(path.join(mother, 'node_modules', '@local', 'dsh-fang'), { recursive: true })
+  fs.writeFileSync(path.join(mother, 'package.json'), JSON.stringify({
+    name: 'dsh-profile-desktop', dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] } },
+  }))
+  fs.writeFileSync(path.join(mother, 'cordis.patch.yml'), '[]\n')
+  const stub = path.join(mother, 'node_modules', '@deepseek-ai', 'dsh-llm')
+  fs.mkdirSync(stub, { recursive: true })
+  fs.writeFileSync(path.join(stub, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-llm', version: '0.0.0-fang-alias' }))
+  const forker = makeFakeForker()
+  const ctx = makeCtx({ services: { [SERVICE.forker]: forker } })
+  try {
+    orchestrator.apply(ctx, {
+      dataRoot,
+      forksRoot: path.join(dataRoot, 'forks'),
+      profileTemplate: mother,
+      coreMode: 'stock',
+      adapterTimeoutMs: 100,
+      adapterPollMs: 40,
+      routes: { enabled: false },
+      authToken: TEST_AUTH_TOKEN,
+      __testOnlyAllowMultiFork: true,
+      allowMultiFork: true,
+      maxForks: 8,
+    })
+    const svc = ctx.get(SERVICE.orchestrator)
+    const created = await svc.createTask({ title: 'stock-prune' })
+    assert.equal(created.ok, true, JSON.stringify(created))
+    await forker.stop(created.taskId)
+    const provisionsBefore = forker.calls.provision.length
+    const out = await svc.autostartForks({ taskIds: [created.taskId] })
+    assert.equal(out.ok, true, JSON.stringify(out))
+    assert.ok(out.started.some((item) => item.taskId === created.taskId), JSON.stringify(out))
+    assert.equal(forker.calls.provision.length, provisionsBefore, 'current=stock + desired=stock must not reprovision')
+    assert.equal(fs.existsSync(stub), false, 'mother alias stub must be pruned on the no-reprovision path')
+  } finally {
+    cleanup(ctx, dataRoot)
+  }
+})
+
 test('orchestrator: fork supervision toggles persist and apply to the forker', async () => {
   const webServer = makeWebServerStub()
   const applied = []
@@ -2932,19 +2975,6 @@ test('orchestrator: EssenceManager conflicted/failed recompute raises a decision
     EssenceManager.prototype.recomputeAll = original
     cleanup(ctx, dataRoot)
   }
-})
-
-test('orchestrator: v3.11.3 stock sync prunes mother + fork before the no-op early return', () => {
-  const source = fs.readFileSync(path.join(import.meta.dirname, '..', 'src', 'plugins', 'orchestrator.mjs'), 'utf8')
-  const start = source.indexOf('const syncForkCoreMode')
-  const end = source.indexOf('const branchStore', start)
-  assert.ok(start >= 0 && end > start, 'syncForkCoreMode block must exist')
-  const block = source.slice(start, end)
-  const pruneAt = block.indexOf("if (desired === 'stock')")
-  const returnAt = block.indexOf('if (!task || (desired === current && !force))')
-  assert.ok(pruneAt >= 0 && returnAt > pruneAt, 'stock prune must run before the no-op return')
-  assert.match(block, /pruneStockCoreAliasStubs\(templateDir\(\), 'sync-stock-mother'\)/)
-  assert.match(block, /path\.join\(task\.homeDir, 'profiles', task\.profile\)/)
 })
 
 test('orchestrator: mirror upgrade failure raises a decision ticket instead of only logging', async () => {

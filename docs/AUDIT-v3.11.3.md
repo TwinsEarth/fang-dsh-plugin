@@ -1,55 +1,62 @@
 # AUDIT v3.11.3
 
-## 范围
+- 日期：2026-12-01
+- 基线：v3.11.2
+- 目标：v3.11.3
 
-- 修复加速核替身包（`0.0.0-fang-alias`）穿透母 profile 导致 DSH 启动崩溃。
-- `syncForkCoreMode(stock)` 即使不 reprovision 也清理母/分身 profile 的替身包。
-- 替身包改用条件式 `export { default } from …`，避免命名空间对象被 Cordis 判为非法插件。
-- 处理 `dsh-tool-subagent 0.2.1-rc.5` / dsh `0.2.2-rc.5` 代际不兼容的 3 行自动禁用告警（只读诊断 + 建议命令）。
+## 范围（本版改了什么，逐项可核对）
 
-## 根因证据
+- `src/lib/accelerated-fork.mjs`
+  - 新增 `samePath()` / `removeDirectoryLink()` / `ensureRealDirectory()`；`ensureRealDirectory(dir, {preserveEntries})` 断链后可保留非桩条目。
+  - 新增 `hasDefaultExport()`。
+  - `writeAliasStubs()` 写前断链 `@deepseek-ai` scope，逐 stub 根目录再断链；有 default 用 `export { default } from`，无 default 回退命名空间。
+  - `writeAcceleratedForkProfile()` 创建 `profileDir/node_modules` 后先 `ensureRealDirectory(moduleDir)`，旧整树 Junction 先断链。
+- `src/plugins/orchestrator.mjs`
+  - 新增 `pruneStockCoreAliasStubs(profileDir, reason)`；有删除时写 `fang/fork-core-alias-pruned`。
+  - `syncForkCoreMode()` 在 `desired === 'stock'` 时、早退判断之前清理母 profile 与分身 profile。
+- `tools/release/profile-diagnostics.mjs`（新增）
+  - `findAliasStubs()` 只认 `0.0.0-fang-alias`。
+  - `inspectSubagentCompat()` 识别 0.2.1/0.2.2 代际差与已知 `0.2.1-rc.5` 组合，给 `pnpm add` 命令；只读。
+- `tools/fangctl.mjs`
+  - `doctor` 新增 `alias-stubs`、`subagent-compat`。
+- 测试
+  - `test/accelerated-alias.test.mjs`：scope 断链、sentinel 真包保留、root default 对象、条件式 stub。
+  - `test/forker-accelerated-sync.test.mjs`：整树 `node_modules` Junction 防穿透。
+  - `test/orchestrator.test.mjs`：stock autostart 无 reprovision 仍 prune 母 profile。
+  - `test/profile-diagnostics.test.mjs`：alias 识别、代际差、已知组合推断、同代通过、未安装静默。
+- 文档
+  - `docs/ERROR-BOOK.md`：红线清单 R1–R5，EB-34–EB-37。
+  - `docs/CHANGELOG.md`、`docs/RELEASES.md`、`docs/ACCELERATED-FORK.md`、`docs/RELEASE-v3.11.3.md`、`docs/github-release-notes-v3.11.3.md`。
 
-- macOS：14 个替身包被写入母 profile；6 个核心插件行（`dsh-llm`、`dsh-session`、`dsh-agent`、`dsh-tools`、`dsh-system-prompt`、`dsh-user-approval`）加载到 `export default NS` 的命名空间对象，Cordis 报 `invalid plugin, expect function or object with an "apply" method, received object`；49 插件 pending；`startup failed: 2 required plugins did not activate`，Host exit 1。
-- Windows：`C:\Users\<user>\.dsh\profiles\.alias-quarantine-desktop-20261201-001055` 隔离了 71 个替身包（2026-11-30 23:49 写入、12-01 00:10 隔离），含 5 个核心插件行；证明不是 macOS 独有，NTFS Junction 与 POSIX symlink 穿透语义相同。
-- 隔离镜像复现：带 14 个桩必崩；剔除后正常启动。
+## 验证（粘贴真实数字，不写“已测试”）
 
-## 代码审计
+- 定向 6 文件：**56/56 pass / 0 fail / 0 skip**（`E:\DBH\_fang3113_targeted.log`）
+- stock autostart 控制流：**1/1 pass**
+- `node --check`：8 个改动文件全部 OK
+- 全量测试：**1691 pass / 0 fail / 3 skip**（696.3s，`dist/preflight.json`）
+- e2e：**126/126**（91.6s）
+- allow-list：routes=130 / findings=0
+- 路由契约 / 插件行数：130 / 16
+- preflight：**GREEN**（`E:\DBH\_fang3113_build.log` / `E:\DBH\_fang3113_acceptance2.log`）
 
-| 文件 | 变更 | 风险 |
-| --- | --- | --- |
-| `src/lib/accelerated-fork.mjs` | `samePath`、`removeDirectoryLink`、`ensureRealDirectory`、`hasDefaultExport`；`writeAliasStubs` 先物化 scope/stub；`writeAcceleratedForkProfile` 先物化 `node_modules` | 断链会短暂移除链接；失败即返回错误、不写桩；`preserveEntries` 恢复真实包，避免误删 `cosmokit`/`schemastery` |
-| `src/plugins/orchestrator.mjs` | `pruneStockCoreAliasStubs`；`syncForkCoreMode` 在早退前按 `desired === 'stock'` 清理母/分身 | 只删 `version === 0.0.0-fang-alias`；真实包不受影响；审计可选失败不阻塞 |
-| `tools/release/profile-diagnostics.mjs` | 新增只读诊断 | 不写 profile；只读 package.json |
-| `tools/fangctl.mjs` | doctor 增加 `alias-stubs`、`subagent-compat` | 只读；失败只影响 doctor 输出 |
+## 三平台复核
 
-## 测试矩阵
+| 平台 | 证据 | 当前状态 |
+|---|---|---|
+| macOS MacMini | 母 profile 14 个 `0.0.0-fang-alias`，12-01 18:47 写入 | 已移入 `~/.dsh/_trash/alias-stubs-20261201/`；真 profile 模块树复跑 `dsh web` 正常 |
+| Windows TOFUTURE | 71 个替身包，11-30 23:49 写入 | 已隔离到 `.alias-quarantine-desktop-20261201-001055`；当前 `@deepseek-ai` 只剩 `cosmokit`、`schemastery` |
+| Windows HSD | 无 forks 目录 | 无 `@deepseek-ai`，未受影响 |
+| Linux 云主机 | 无 desktop profile | 暂无实例；POSIX 机制同 macOS |
 
-| 测试文件 | 覆盖 | 结果 |
-| --- | --- | --- |
-| `test/accelerated-alias.test.mjs` | default 导出、scope junction 防穿透、整树 junction 防穿透 | 17/17 pass |
-| `test/forker-accelerated-sync.test.mjs` | 加速分身同步、无加速树显式失败、minimal | 3/3 pass |
-| `test/profile-diagnostics.test.mjs` | alias 识别、0.2.1/0.2.2 代际差、推断、同代、未安装 | 5/5 pass |
-| `test/orchestrator.test.mjs` | stock autostart 无 reprovision 仍清理 | 1/1 pass |
-| 全量 | `node --test` | 1681 pass / 0 fail / 13 skip（217.0s） |
-| e2e | `npm run acceptance` | 126/126（5.7s） |
+## 风险与边界
 
-## 三平台
+- 未修改任何真实 DSH profile；Mac 的 14 个替身包清理、`cordis.patch.yml` 恢复、subagent 依赖升级均需用户另行明确授权。
+- 未热加载/热替换 DSH；本版只做 npm / GitHub Release / 本地交付。
+- `preserveEntries` 对原有非桩包采用逐项链接/复制；若链接目标后续被删除，fork 该包会不可解析，属预期（母 profile 本身已丢包）。
+- `fangctl doctor` 的 `subagent-compat` 只读；升级命令需用户在 profile 内执行，宿主运行时禁止改 profile。
 
-| 平台 | 链接类型 | 覆盖 |
-| --- | --- | --- |
-| macOS | POSIX symlink | 是（`lstat` + `unlink` + 恢复） |
-| Windows | NTFS Junction | 是（`lstat` + `unlink`，失败 `rmdir`） |
-| Linux | POSIX symlink | 是（同 macOS） |
+## 回滚演练
 
-本轮在 macOS 实机执行测试与构建；Windows/Linux 由同一份 ESM 代码与单测覆盖，未在各平台真机跑完整 DSH 切换（见“剩余风险”）。
-
-## 剩余风险
-
-- 未在 Windows/Linux 真机做完整 `stock ↔ accelerated` 切换复现；单测覆盖链接类型语义，但不等同于真实宿主。
-- `ensureRealDirectory` 在 Windows 上若 `unlink`/`rmdir` 都失败，会返回 `unlink-failed`，不写入桩；需要用户手工处理占用。
-- `inspectSubagentCompat` 对未知新版本组合只按三段版本比较，可能把兼容的新补丁判为不兼容；只输出告警，不自动改 profile。
-
-## 回滚
-
-- 代码回滚：`git revert` 本版 commit；`dist/dsh-fang-3.11.2.tgz` 可直接重装。
-- 数据回滚：已删除的替身包不恢复；真实包由 `preserveEntries` 保留。
+- 触发方式：安装 v3.11.3 后若出现 fork profile 构建失败、`alias-scope-*` / `alias-stub-*` 错误，停止使用该 tarball，回退 v3.11.2。
+- 恢复耗时：约 1 分钟（npm 重新安装上一版 + 重开分身）。
+- 证据：`dist/preflight.json` / `tools/e2e.mjs` 输出 / `E:\DBH\_fang3113_acceptance.log`。

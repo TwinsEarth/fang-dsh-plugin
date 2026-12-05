@@ -42,7 +42,9 @@ function makeProfile() {
     '    - id: fang-good',
     '      name: "@twinsearth/dsh-fang/good"',
     '    - id: fang-web-entry',
-    '      name: "@twinsearth/dsh-fang-web-entry"',
+    // Test-only name: must not resolve through an ancestor node_modules when
+    // the suite's TMP lives under the repository tree.
+    '      name: "@twinsearth/dsh-fang-web-entry-test-missing"',
     '',
   ].join('\n'), 'utf8')
   return { profile, pkg }

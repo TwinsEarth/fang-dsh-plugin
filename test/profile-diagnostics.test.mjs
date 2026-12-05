@@ -1,69 +1,104 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Copyright (c) 2026 dsh-Fang contributors — see LICENSE-CORE.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { findAliasStubs, inspectSubagentCompat } from '../tools/release/profile-diagnostics.mjs'
+import { ALIAS_STUB_VERSION, findAliasStubs, inspectStockCoreSkew, inspectSubagentCompat } from '../tools/release/profile-diagnostics.mjs'
 
-function temp(prefix) {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix))
-}
-
-function writeJson(file, value) {
+function write(file, text = 'x') {
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`)
+  fs.writeFileSync(file, text)
 }
 
-function profileWith(packages) {
-  const root = temp('fang-diag-')
-  for (const [name, meta] of Object.entries(packages)) writeJson(path.join(root, 'node_modules', ...name.split('/'), 'package.json'), meta)
-  return root
+function profile(pkg = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fang-profile-diagnostics-'))
+  write(path.join(dir, 'package.json'), JSON.stringify(pkg, null, 2))
+  return dir
 }
 
-test('findAliasStubs: only 0.0.0-fang-alias packages are reported', () => {
-  const root = profileWith({
-    '@deepseek-ai/dsh-llm': { name: '@deepseek-ai/dsh-llm', version: '0.0.0-fang-alias' },
-    '@deepseek-ai/cosmokit': { name: 'cosmokit', version: '1.0.0' },
+function pkgAt(dir, name, version) {
+  write(path.join(dir, 'node_modules', ...name.split('/'), 'package.json'), JSON.stringify({ name, version }))
+}
+
+test('findAliasStubs only reports 0.0.0-fang-alias packages', () => {
+  const dir = profile()
+  pkgAt(dir, '@deepseek-ai/dsh-llm', ALIAS_STUB_VERSION)
+  pkgAt(dir, '@deepseek-ai/dsh-session', ALIAS_STUB_VERSION)
+  pkgAt(dir, '@deepseek-ai/cosmokit', '1.0.0')
+  const found = findAliasStubs(dir)
+  assert.deepEqual(found.map((item) => item.name), ['@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-session'])
+})
+
+test('inspectSubagentCompat flags 0.2.1 tool against 0.2.2 core and prints upgrade command', () => {
+  const dir = profile({
+    dependencies: {
+      '@deepseek-ai/dsh': '0.2.2-rc.5',
+      '@deepseek-ai/dsh-subagent-claude-code': '0.2.1-rc.5',
+      '@deepseek-ai/dsh-subagent-codex': '0.2.1-rc.5',
+    },
   })
-  const found = findAliasStubs(root)
-  assert.equal(found.count, 1)
-  assert.deepEqual(found.names, ['dsh-llm'])
+  pkgAt(dir, '@deepseek-ai/dsh', '0.2.2-rc.5')
+  pkgAt(dir, '@deepseek-ai/dsh-tool-subagent', '0.2.1-rc.5')
+  pkgAt(dir, '@deepseek-ai/dsh-subagent-claude-code', '0.2.1-rc.5')
+  pkgAt(dir, '@deepseek-ai/dsh-subagent-codex', '0.2.1-rc.5')
+  const out = inspectSubagentCompat(dir)
+  assert.equal(out.ok, false)
+  assert.equal(out.code, 'subagent-generation-mismatch')
+  assert.match(out.detail, /0\.2\.1/)
+  assert.match(out.upgrade, /dsh-subagent-claude-code@0\.2\.2-rc\.5/)
+  assert.match(out.upgrade, /dsh-subagent-codex@0\.2\.2-rc\.5/)
 })
 
-test('inspectSubagentCompat: 0.2.1-rc.5 on 0.2.2-rc.5 is incompatible and recommends the matching set', () => {
-  const root = profileWith({ '@deepseek-ai/dsh-tool-subagent': { name: '@deepseek-ai/dsh-tool-subagent', version: '0.2.1-rc.5' } })
-  const out = inspectSubagentCompat({ profileDir: root })
-  assert.equal(out.installed, true)
-  assert.equal(out.compatible, false)
-  assert.equal(out.inferred, true)
+test('inspectSubagentCompat accepts matching 0.2.2 generation', () => {
+  const dir = profile({
+    dependencies: {
+      '@deepseek-ai/dsh': '0.2.2-rc.5',
+      '@deepseek-ai/dsh-subagent-claude-code': '0.2.2-rc.5',
+    },
+  })
+  pkgAt(dir, '@deepseek-ai/dsh', '0.2.2-rc.5')
+  pkgAt(dir, '@deepseek-ai/dsh-tool-subagent', '0.2.2-rc.5')
+  pkgAt(dir, '@deepseek-ai/dsh-subagent-claude-code', '0.2.2-rc.5')
+  const out = inspectSubagentCompat(dir)
+  assert.equal(out.ok, true)
+  assert.equal(out.code, 'compatible')
+})
+
+test('inspectSubagentCompat infers 0.2.2 core for the known stock 0.2.1-rc.5 mismatch', () => {
+  const dir = profile({
+    dependencies: {
+      '@deepseek-ai/dsh-subagent-claude-code': '0.2.1-rc.5',
+      '@deepseek-ai/dsh-subagent-codex': '0.2.1-rc.5',
+    },
+  })
+  pkgAt(dir, '@deepseek-ai/dsh-tool-subagent', '0.2.1-rc.5')
+  pkgAt(dir, '@deepseek-ai/dsh-subagent-claude-code', '0.2.1-rc.5')
+  pkgAt(dir, '@deepseek-ai/dsh-subagent-codex', '0.2.1-rc.5')
+  const out = inspectSubagentCompat(dir)
+  assert.equal(out.ok, false)
   assert.equal(out.coreVersion, '0.2.2-rc.5')
-  assert.match(out.command, /dsh-tool-subagent@0\.2\.2-rc\.5/)
-  assert.match(out.command, /dsh-subagent-claude-code@0\.2\.2-rc\.5/)
-  assert.match(out.command, /dsh-subagent-codex@0\.2\.2-rc\.5/)
+  assert.match(out.upgrade, /@0\.2\.2-rc\.5/)
 })
 
-test('inspectSubagentCompat: an explicit 0.2.2 core passes a 0.2.2 tool', () => {
-  const root = profileWith({ '@deepseek-ai/dsh-tool-subagent': { name: '@deepseek-ai/dsh-tool-subagent', version: '0.2.2-rc.5' } })
-  const out = inspectSubagentCompat({ profileDir: root, coreVersion: '0.2.2-rc.5' })
-  assert.equal(out.compatible, true)
-  assert.equal(out.command, '')
+test('inspectSubagentCompat stays quiet when subagent packages are absent', () => {
+  const dir = profile({ dependencies: { '@deepseek-ai/dsh': '0.2.2-rc.5' } })
+  pkgAt(dir, '@deepseek-ai/dsh', '0.2.2-rc.5')
+  const out = inspectSubagentCompat(dir)
+  assert.equal(out.ok, true)
+  assert.equal(out.code, 'not-installed')
 })
 
-test('inspectSubagentCompat: an explicit generation mismatch is reported without inference', () => {
-  const root = profileWith({ '@deepseek-ai/dsh-tool-subagent': { name: '@deepseek-ai/dsh-tool-subagent', version: '0.2.3-rc.1' } })
-  const out = inspectSubagentCompat({ profileDir: root, coreVersion: '0.2.2-rc.5' })
-  assert.equal(out.compatible, false)
-  assert.equal(out.inferred, false)
-  assert.match(out.reason, /代际不匹配/)
-})
-
-test('inspectSubagentCompat: missing tool is silent', () => {
-  const root = temp('fang-diag-empty-')
-  const out = inspectSubagentCompat({ profileDir: root })
-  assert.equal(out.installed, false)
-  assert.equal(out.compatible, true)
-  assert.equal(out.command, '')
+test('inspectStockCoreSkew reports old core but excludes local subagent providers', () => {
+  const dir = profile()
+  pkgAt(dir, '@deepseek-ai/dsh-tools', '0.2.1-rc.5')
+  pkgAt(dir, '@deepseek-ai/dsh-subagent-claude-code', '0.2.1-rc.5')
+  const out = inspectStockCoreSkew(dir, { hostVersion: '0.2.2-rc.5' })
+  assert.equal(out.ok, false)
+  assert.equal(out.code, 'core-generation-mismatch')
+  assert.deepEqual(out.stale.map((item) => item.short), ['dsh-tools'])
+  const same = inspectStockCoreSkew(dir, { hostVersion: '0.2.1-rc.5' })
+  assert.equal(same.ok, true)
+  assert.equal(same.code, 'compatible')
 })

@@ -124,8 +124,8 @@ test('compose mode mounts every plugin of the current role through one row', asy
 
 test('package exports + bundle patch reference every row (install preflight)', async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
-  assert.equal(pkg.name, '@local/dsh-fang')
-  assert.equal(pkg.version, '3.11.3')
+  assert.equal(pkg.name, '@local/fang-dsh-plugin')
+  assert.equal(pkg.version, '3.12.3')
   assert.ok(pkg.dsh?.bundle?.patch, 'dsh.bundle.patch is required to be a bundle')
   assert.ok(fs.existsSync(path.join(ROOT, pkg.dsh.bundle.patch)), 'bundle patch file exists')
   assert.equal(pkg.dsh?.client?.platform, 'web', '浏览器 client half 必须启用（插件可脱离桌面端使用）')

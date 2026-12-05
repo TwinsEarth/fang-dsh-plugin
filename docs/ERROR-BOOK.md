@@ -15,15 +15,15 @@
 | 5 | 涉及部署/安装前，先确认宿主是否在跑 | `Get-Process 'DeepSeek Harness'`；宿主在跑 → **禁止**替换 profile |
 | 6 | 报「已修好」前，必须给出一条**真机/真实数据**的验证证据，不接受「代码看起来对」 | — |
 
-## 0.1 红线清单（R1–R5，违反即停）
+## 0.1 红线清单（2026-12-01 增补，违反即停手）
 
-| # | 红线 | 为什么 |
+| # | 红线 | 判定 |
 |---|---|---|
-| R1 | **任何写入分身的操作，绝不能穿透到母 profile**；写 `node_modules` 前先确认目标是真实目录，不是 symlink/junction | v3.11.3 崩溃：替身包穿透母 profile，6 个核心插件行变非法插件，Host exit 1 |
-| R2 | **修复跨平台问题前必须三平台横向取证**（macOS / Windows / Linux），不能只看当前机器 | EB-34 / EB-35：把 macOS 独有问题当全部，漏掉 Windows 已发生同类事故 |
-| R3 | **改代码前先核对源码树身份**（路径、版本、分支、HEAD、脏改动），不得把旧树当发布树 | EB-36：`E:\DB\Fang` 是 v3.8.3 旧树，不是 v3.11.x 发布树 |
-| R4 | **修复完成当场登记错误本**，不得等用户提醒 | EB-37 |
-| R5 | **不碰 DSH 客户端 profile（红线）**；profile 写入（清理、恢复、升级依赖）必须用户明确授权 | 用户长期约束 |
+| R1 | 禁止热加载/热替换 DSH 客户端 profile；宿主在跑时只读 | 见 EB-03 / EB-15 |
+| R2 | 任何 profile 写入（含清理替身包、改 `cordis.patch.yml`、升依赖）必须先拿到用户明确授权 | 见 EB-34 / EB-36 |
+| R3 | 禁止把跨平台写入路径 bug 未取证就判定为「某 OS 独有」 | 见 EB-34 / EB-35 |
+| R4 | 改代码前必须核对源码树身份（`package.json` 版本 + git 分支/HEAD），旧树只读 | 见 EB-36 |
+| R5 | 每定位/修复一个错误，必须当场登记本文件；不得等用户提醒、不得事后补 | 见 EB-37 |
 
 ---
 
@@ -611,54 +611,182 @@ client half 不加载，侧栏与主面板整体不出现（见 `docs/CHANGELOG.
 
 **教训**：可选子插件的“默认关闭”不等于“已安装 profile 会关闭”；要彻底下线，必须同时处理依赖、bundle 行、profile 显式覆盖和发布产物。
 
-## EB-34 · 2026-12-01 · 把替身包穿透误判为 macOS 独有（红色）
+## EB-34 · 2026-12-01 · 把「替身包穿透 profile」误判为 macOS 独有（红色）
 
-**现象**：v3.11.3 最初只按 macOS symlink 取证与修复，结论写成“macOS 加速核安装问题”。
+**现象**：处理“带替身包必崩”时，结论一度写成“Mac 独有”。实际 Windows TOFUTURE 已发生同类事故：`C:\Users\<user>\.dsh\profiles\.alias-quarantine-desktop-20261201-001055` 下有 **71 个** `0.0.0-fang-alias` 替身包，写入时间是 **2026-11-30 23:49**，**12-01 00:10** 被整体隔离。71 个里含 5 个核心插件行：`dsh-llm`、`dsh-session`、`dsh-agent`、`dsh-tools`、`dsh-system-prompt`（只缺 `dsh-user-approval`）。只要再以 stock 模式启动一次，就会以完全相同的方式 `invalid plugin` → `startup abort`。
 
-**根因**：只看了当前 Mac 机器；没有先问/查 Windows 是否有同类 profile。
+**根因**：这不是 OS 特性，是**目录链接透明穿透**。macOS 上分身的 `node_modules/@deepseek-ai` 是指向母 profile 的目录软链；Windows 上是 Junction（实测 `task_mwqmo94y7lca`、`task_mwucxhevih6j` 的 `@deepseek-ai` 都是 Junction → `C:\Users\<user>\.dsh\profiles\desktop\node_modules\@deepseek-ai`）。`writeAliasStubs()` 只做 `path.join(profileNodeModules, '@deepseek-ai', name)` 再 `mkdirSync(recursive)` + 写文件，两种链接都会被跟着走，写入直接落进母 profile。
 
-**证据**：Windows `C:\Users\<user>\.dsh\profiles\.alias-quarantine-desktop-20261201-001055` 有 71 个 `0.0.0-fang-alias` 替身包，2026-11-30 23:49 写入、12-01 00:10 隔离；含 5 个核心插件行，只缺 `dsh-user-approval`。NTFS Junction 与 POSIX symlink 写入穿透语义相同。
+**证据**：
+- Mac：`forks/task_mwuqse2tqt0j/profiles/fang-mwuqse2tqt0j/node_modules/@deepseek-ai -> /Users/fang/.dsh/profiles/desktop/node_modules/@deepseek-ai`。
+- Windows：上述两个分身的 `@deepseek-ai` 均为 Junction；隔离目录 71 个包，`package.json` 全部 `0.0.0-fang-alias`。
+- 隔离后 TOFUTURE 的 `profiles\desktop\node_modules\@deepseek-ai\` 只剩 `cosmokit`、`schemastery` 两个真包，所以“当前干净”不等于“没发生过”。
 
-**防线**：红线 R2；修复改为平台无关的 `lstat` + `unlink`/`rmdir` + `preserveEntries`，三平台同一套代码。
+**防线**：
+1. 三平台同一套修法，禁止按 OS 分支：写桩前先把 `@deepseek-ai` 这个链接物化成真实目录（Windows junction、POSIX symlink 均先断链再建真实目录），绝不跟着链接写。
+2. `pruneAliasStubs()` 必须在 `syncForkCoreMode(stock)` 的**早退路径之前**对母 profile 执行，不能只在 reprovision 分支里跑。
+3. 替身包改成条件式 `export { default } from …`；目标无 default 时才回退命名空间导出，坏桩最多不可用，不能变成“非法插件”炸启动。
+4. 测试必须同时覆盖 POSIX symlink 与 Windows junction 两种链接形态。
 
-**状态**：v3.11.3 修复。
+**状态**：代码修复已在发布树 `E:\DBH\fang-3.10.10-release` 落地；定向测试 20/20 通过；第 2 项已补 `orchestrator` 控制流测试，待随 v3.11.3 全量回归。
 
-**教训**：目录链接不是 macOS 特性；Windows Junction 一样会写穿。
+**教训**：目录链接不是平台特性；链接类型不同，穿透语义完全相同。把平台当根因，就会漏掉另一台机器上的同一颗雷。
 
-## EB-35 · 2026-12-01 · 修复前未做三平台横向取证，漏掉 Windows 71 个替身包（红色）
+## EB-35 · 2026-12-01 · 修复前未做三平台横向取证，漏掉 Windows 已发生的同一事故（红色）
 
-**现象**：与 EB-34 同次；用户指出 Windows 已实际发生同类事故后，才补查 Windows profile。
+**现象**：只查了 Mac 的 14 个替身包就下结论，未同时核对 Windows TOFUTURE / HSD 与 Linux 云主机，导致“macOS 独有”的错误范围判断和修复优先级偏差。
 
-**根因**：把“当前机器能复现”当成“问题边界”；没有按 R2 做 macOS / Windows / Linux 横向取证。
+**根因**：取证以“当前出问题的机器”为中心，没有按“**写入路径 + 所有安装实例**”建矩阵；把“这台机器复现了”当成“其他平台不受影响”。
 
-**防线**：红线 R2；今后跨平台修复先列三平台取证表，再动代码。
+**证据（2026-12-01 横向表）**：
 
-**状态**：v3.11.3 修复；Windows 证据已写入 `docs/AUDIT-v3.11.3.md`。
+| 机器 | fork/profile 状态 | `@deepseek-ai` 替身包 | 结论 |
+|---|---|---|---|
+| Mac MacMini | 有 forks，母 profile 被写 | 14 个（6 核心 + 8 库），已移入 `~/.dsh/_trash/alias-stubs-20261201/` | 已中招，已清理 |
+| Windows TOFUTURE | 有 forks，`@deepseek-ai` 为 Junction | 71 个，已隔离到 `.alias-quarantine-desktop-20261201-001055` | 已中招，已隔离 |
+| Windows HSD | 装了 fang，无 forks 目录 | 连 `@deepseek-ai` 目录都没有 | 未受影响 |
+| Linux 云主机 | 无 DSH desktop profile | 无实例 | 暂无实例，机制同样会中 |
 
-**教训**：取证范围小于影响范围，修复就会漏平台。
+**防线**：任何 `profile/node_modules` 写入类 bug，开工前必须填完这张三平台表（profile 路径、`@deepseek-ai` 是否存在、alias stub 数量、forks 数量、最近 mtime、隔离目录）；缺一列不得下“某平台独有”的结论。
+
+**状态**：已按此表复核；代码修复进行中。
+
+**教训**：“当前机器复现”不等于“其他平台不受影响”；平台差异只能由证据得出，不能由直觉得出。
 
 ## EB-36 · 2026-12-01 · 改代码前未核对源码树身份，误把旧树当发布树（红色）
 
-**现象**：最初在 `E:\DB\Fang` 改代码；该树是 v3.8.3、分支 `docs/v3.8.2-release-record`、大量脏改动，不是 v3.11.x 发布树。
+**现象**：本轮修复被指向 `E:\DB\Fang`，但该树是 **v3.8.3**、分支 `docs/v3.8.2-release-record`、有大量未提交改动；真正的发布树是 `E:\DBH\fang-3.10.10-release`（**v3.11.2**，分支 `release/v3.11.2`，HEAD `50e79ea`）。两棵树的 `accelerated-fork.mjs` / `orchestrator.mjs` 行号、体积、内容都不同，按旧树行号改会改错文件或覆盖已发布修复。
 
-**根因**：只按目录名 `Fang` 认树，没有核对 `package.json` 版本、分支、HEAD 与脏改动。
+**根因**：把“用户给的路径”当成“当前发布树”，没有先核对 `package.json` 版本、git 分支/HEAD、目标文件体积与行号是否与发布版本一致。
 
-**证据**：发布树是 `E:\DBH\fang-3.10.10-release`（v3.11.2、分支 `release/v3.11.2`）；旧树 `E:\DB\Fang` 为 v3.8.3。
+**证据**：
+- `E:\DB\Fang\package.json` = `3.8.3`；`E:\DBH\fang-3.10.10-release\package.json` = `3.11.2`。
+- `accelerated-fork.mjs`：旧树 37,889 bytes / 2026-11-24；发布树 41,877 bytes / 2026-12-01。
+- `orchestrator.mjs`：旧树 386,205 bytes；发布树 496,186 bytes。
 
-**防线**：红线 R3；改代码前先输出树身份四项（路径/版本/分支/HEAD）。
+**防线**：开工前必须执行并记录：
+1. `git -C <tree> status --short --branch`
+2. `git -C <tree> log -1 --oneline`
+3. `package.json` 的 `version`
+4. 目标文件 `Length` + `LastWriteTime`
 
-**状态**：v3.11.3 已在正确发布树完成；旧树未再写入。
+只有 `version` 等于目标版本、分支为 `release/vX.Y.Z` 的树才允许改；旧树/存档树只读。`E:\DB\Fang` 自本日起视为旧树，不再作为 v3.11.x 发布源。
 
-**教训**：目录名不等于版本身份。
+**状态**：已确认；后续只在 `E:\DBH\fang-3.10.10-release` 修改。
+
+**教训**：行号不是文件身份；版本 + 分支 + HEAD + 文件体积才是。
 
 ## EB-37 · 2026-12-01 · 修复完成后未当场登记错误本，靠用户提醒才补（红色）
 
-**现象**：v3.11.3 代码、测试、构建完成后，没有主动写 ERROR-BOOK；用户明确不满“不要再让我一条条提醒你记录”。
+**现象**：本轮已完成代码定位与修改，但没有在修复动作发生时登记错误本，直到用户明确说“写入错误本，不要再犯了”才补记。
 
-**根因**：把错误本当成发布文档的附属，而不是修复流程的必经步骤。
+**根因**：把错误本当成“发布文档的一部分/事后总结”，而不是“每次修复的强制前置产物”；执行时优先继续代码和测试，跳过了登记。
 
-**防线**：红线 R4；每个修复完成即登记，不等发布、不等用户提醒。
+**防线**：
+1. 每定位一个错误，**先加 ERROR-BOOK 条目，再改代码**；至少必须在提交前完成。
+2. 提交信息带 `EB-XX` 编号；本版含 fix 时，发布 preflight 检查本版新增 EB 条目数 > 0。
+3. 用户提醒登记 = 流程失败，按红色记录；不得以“忙/先跑测试”为由跳过。
 
-**状态**：本条目与 EB-34～36 已补登。
+**状态**：本条即登记；EB-34/35/36 同步补记。
 
-**教训**：错误本不是事后总结，是修复的一部分。
+**教训**：错误本不是事后总结，是修复的前置产物；等用户提醒才写，等于同一个流程错误又犯了一次。
+
+## EB-38 · 2026-12-02 · 元主运行态 `@deepseek-ai` 旧核覆盖 app.asar，2 个 required 插件无法激活（红色）
+
+**现象**：MacMini 上「元主 Web」启动约 1 秒即退出，界面只显示 `runtime-failed · runtime-spawn-failed: exited (forkId=rt-official-dev, ... profile=essence-runtime)`；启动日志为 `StartupError: dsh: startup failed: 2 required plugins did not activate`，67 个插件等待服务，`tool-executor-native` 缺 `tools`，`agent-loop` 缺 `agents, sessions, tools, systemPrompt, sessionProjections`，组合统计 140 active / 49 disabled / 67 pending / 0 failed。
+
+**根因**：运行态 profile 的 `node_modules` 是真实目录，只有 `node_modules/@deepseek-ai` 是指向 `essences/essence-official-dev/merged/profile/node_modules/@deepseek-ai` 的符号链接；该模板里装着 **0.2.1-rc.5** 的 29 个核心包，而应用 app.asar 自带 **0.2.2-rc.5**。`src/kernel/fsx.mjs` 的 `ensureModuleMirror()` 只在 `node_modules` 本身是整树链接时才重建 per-entry mirror；真实目录直接 `changed:false` 返回，旧 `@deepseek-ai` 原样保留。Node 解析优先命中运行态本地 0.2.1，`include:session`、`include:agent`、`include:tools`、`include:system-prompt` 等核心行被 0.2.1 的 disabled 状态覆盖，消费者只能 pending，最终 required 插件无法激活。
+
+**证据**：
+- `fang-meta.json`：`status=crashed`、`pid=null`、`port=null`、`crashCount=2`、`restartCount=0`、`quarantined.reason=crash-loop`、`threshold=2`、`windowMs=600000`、`lastError=crash-loop-quarantined`。
+- 启动日志：`dshVersion=0.2.2-rc.5`、`nodeVersion=v24.21.0`、`platform=darwin`、`arch=arm64`、`profile=essence-runtime`；67 个 waiting；`include:session`、`include:agent`、`include:working-directory`、`include:session-projection`、`include:sandbox-policy`、`include:approval`、`include:subagent`、`include:tool-subagent`、`include:tool-subagent-fork`、`include:tools`、`include:system-prompt` 全部 `0.2.1-rc.5 disabled`。
+- 版本对比：runtime 本地 31 个包，`older=29`、`same=0`、`localOnly=2`；app.asar `@deepseek-ai` 340 个包，`dsh-base/package.json` 为 `0.2.2-rc.5`。
+- 解析验证：从 runtime profile 用 `createRequire` 解析 `@deepseek-ai/dsh-tools`、`dsh-agent`、`dsh-session` 全部命中 `merged/profile/node_modules/@deepseek-ai/*` 的 0.2.1；从主 desktop profile 解析同模块 `MODULE_NOT_FOUND`，回落到 app.asar 0.2.2，所以母体正常、只有 runtime fork 失败。
+- 模板：`merged/profile/package.json` 声明 `@deepseek-ai/dsh-subagent-claude-code` / `dsh-subagent-codex` 为 `0.2.1-rc.5`，`pnpm-lock.yaml` 的 peer `@deepseek-ai/dsh-tools` 也解析到 0.2.1。
+
+**防线**：
+1. 新增 `pruneStockCoreModules()`：stock spawn 前先把 `@deepseek-ai` 这个链接物化成真实目录（Windows junction / POSIX symlink 都先断链），再按宿主角逐出与宿主版本不一致的核心包；只移走 app.asar 也提供的核心包，保留 `dsh-subagent-claude-code` / `dsh-subagent-codex` 两个本地 provider，避免误删用户能力。
+2. 被逐出的链接写 `removed.json` 证据；真实目录移入 `<profile>/.fang-core-archive/<timestamp>/`，可回滚。
+3. 该步骤放在 `forker.spawn()` 的 stock 分支，普通分身与 `essence-runtime` 共用同一入口；加速核分支显式跳过。
+4. `fangctl doctor` 增加 `core-skew` 只读检查，提前报告运行态/模板里的旧核。
+
+**状态**：v3.12.0 已修复；定向测试（stock-core 5/5、forker 30/30、orchestrator 1/1）通过；全量门禁与三方发布进行中。未修改 Mac 现场 profile、未重启、未热加载。
+
+**教训**：`@deepseek-ai` 是目录链接时，只修 `node_modules` 整树链接不等于修了 scope；链接里的旧包仍会透明穿透并覆盖应用自带核心。
+
+## EB-39 · 2026-12-02 · `resolveDshVersion()` 在 app.asar 场景返回空，engines 兼容检查被整体跳过（红色）
+
+**现象**：Mac `fork-created` 审计为 `profileCompatDshVersion: ""`、`profileCompatDropped: []`，只丢弃了 `@twinsearth/dsh-im2a-plugin`；`applyForkProfileCompatibility()` 因版本为空跳过了 engines 不兼容检查，旧 bundle / 旧 core 不会被按版本清理。
+
+**根因**：`resolveDshVersion({ roots })` 只从 `DSH_VERSION` 或传入的 `roots` 里找 `@deepseek-ai/dsh`；`packageRoots()` 只包含 profile node_modules、`FANG_ROOT/node_modules`、`FANG_ROOT/cli/node_modules` 和 CLI root，**不包含 app.asar**。stock 安装的核心在 app.asar 内，profile 里又没有 `@deepseek-ai/dsh`，于是版本恒为空。
+
+**证据**：Mac 审计 `profileCompatDshVersion=""`、`profileCompatCoreScope="@deepseek-ai"`；`forker.mjs` 的 `packageRoots()` 与 `resolveDshVersion({ roots: compatRoots })` 调用点；app.asar 内 `dsh-base/package.json` 实际为 `0.2.2-rc.5`。
+
+**防线**：
+1. `resolveDshVersion()` 增加 `cliPath` 参数，从 CLI 路径推导 `resources/app.asar/dsh/node_modules`、runtime package、`process.resourcesPath` 等 stock 核心根。
+2. 增加 `createRequire(cliPath).resolve('@deepseek-ai/dsh/package.json')` 兜底，兼容 Electron 的 asar 解析。
+3. `forker.spawn()` 调用时显式传 `cliPath`；审计继续记录解析结果，空值不再静默。
+4. 单元测试用真实目录模拟 `resources/app.asar/dsh/node_modules`，覆盖 CLI 路径推导与 `dsh-base` 兜底。
+
+**状态**：v3.12.0 已修复；`profile-compat` 9/9 通过；全量门禁与三方发布进行中。未修改 Mac 现场 profile、未重启、未热加载。
+
+**教训**：版本解析不到时，兼容检查会“看起来通过”；空版本必须当作失败信号，而不是跳过条件。
+
+## EB-40 · 2026-12-02 · 元主运行态显式启动不复位 crash-loop，第二次启动被隔离闩锁挡住（红色）
+
+**现象**：第一次 `fork-crashed` 带 `restartGivenUp: "never-ready"`；第二次崩溃后 `fork-crashed` 带 `crashLoop=true, count=2, threshold=2`，`fang-meta.json` 进入 `quarantined.reason=crash-loop`。此后用户点“启动元主 Web”仍直接返回 `runtime-spawn-failed: exited`，没有重新获得一次干净启动机会。
+
+**根因**：`forker.spawn()` 支持 `resetCrashLoop`，`restoreTask` 在 `clearingQuarantine` 时会传 `resetCrashLoop: clearingQuarantine`；但 `orchestrator.startEssenceRuntime()` 调 `f.spawn()` 时没有传该参数，显式启动沿用旧的 crashTimes/quarantined，第二次启动仍被闩锁判定为崩溃循环。
+
+**证据**：`fang-meta.json` 的 `crashCount=2`、`crashTimes=[1796178628225,1796178634078]`、`quarantined.reason=crash-loop`、`lastError=crash-loop-quarantined`；`orchestrator.mjs` 的 `startEssenceRuntime` spawn 参数与 `restoreTask` 的 `resetCrashLoop` 差异。
+
+**防线**：
+1. `startEssenceRuntime()` 的显式启动传 `resetCrashLoop: true`，只复位该 fork 的 crashTimes/crashCount/quarantined，不改变自动重启的退避策略。
+2. 审计记录 `resetCrashLoop` 与 `quarantined` 清除动作，便于区分“用户显式重试”和“自动重启”。
+3. 回归测试断言显式启动参数包含 `resetCrashLoop: true`，自动重启路径不传。
+
+**状态**：v3.12.0 已修复；`orchestrator` 的 `startEssenceRuntime` 定向 1/1 通过；全量门禁与三方发布进行中。未修改 Mac 现场 profile、未重启、未热加载。
+
+**教训**：崩溃隔离是保护，不是永久封门；用户显式重试必须有且仅有一次干净的复位入口。
+
+## EB-41 · 2026-12-02 · macOS lsof 多连接被解析成单条，auth-token 误判非宿主，客户端卡在“正在探测宿主角色…”（红色）
+
+**现象**：安装 v3.12.0 后母体宿主已正常启动（`/api/health` 返回 `ok:true, role:mother, version:3.12.0`），但 Fang 面板一直显示“正在探测宿主角色…”；`audit.jsonl` 每 2–3 秒重复 `auth-token-host-owner-refused`，错误为 `peer-connection-not-found`，客户端因拿不到 `/fang/api/auth-token` 而无法完成角色探测。
+
+**根因**：macOS 的 `verifyDarwin()` 调用 `lsof -nP -iTCP:<localPort> -sTCP:ESTABLISHED -Fpcun`，同一个浏览器进程（同一 PID）会同时持有到宿主的多个 TCP 连接，因此 lsof 在同一 `p/u` 块里输出多条 `n` 记录；`parseLsofOwners()` 每个 PID 只保留最后一条 `n`，`findLsofPeer()` 用当前请求的 `remotePort` 去匹配时经常命中不到。`/fang/api/auth-token` 是唯一带 `peerOwner: true` 的 bootstrap 路由，403 后客户端 `detectRole()` 得到 `status=401 / adapter=404`，角色落为 `unknown`，渲染分支停在“正在探测宿主角色…”。这是 macOS 专属路径；Windows 走 netstat、Linux 走 `/proc`，所以之前没有暴露。
+
+**证据**：
+- 真实 lsof：`p970 / u501 / f62 n127.0.0.1:62083->127.0.0.1:51416 / f64 n127.0.0.1:62151->... / f66 n62152->... / f85 n62449->...`；当前 `parseLsofOwners()` 只产出 3 行，pid 970 仅剩 `62449`，62083/62151/62152 全部丢失。
+- `audit.jsonl`：`auth-token-host-owner-refused` / `peer-connection-not-found` 连续出现，`inst_mx5ps0kte30h` 对应 pid 1016、version 3.12.0。
+- `client.js` 的 `renderApp()`：`S.role.value` 既非 `mother` 也非 `fork` 时渲染该提示；`detectRole()` 仅在 `/fang/api/status` 200 时判母体，adapter 200/401 时判 fork，401+404 落为 unknown。
+- 复现：将真实 lsof 输出喂给 `parseLsofOwners()`，pid 970 多连接被折叠；`findLsofPeer(text, 51416, 62083)` 返回 null。
+
+**防线**：
+1. `parseLsofOwners()` 改为每条 `n` 记录输出一行 `{pid, uid, name}`，不再按 PID 折叠；`findLsofPeer()` 语义不变。
+2. 新增多连接回归：同一 PID 下三条 `n`，分别匹配第一/中间/最后一条 peer 端口，都必须命中。
+3. 保持 fail-closed：lsof 无匹配仍返回 `peer-connection-not-found`，不放宽宿主所有权校验。
+4. macOS 真机验证必须用真实 `lsof` 多连接输出，不只跑单连接单测。
+
+**状态**：v3.12.1 修复中；先登记本条，再改代码。
+
+**后续（v3.12.1）**：`parseLsofOwners()` 已改为每条 `n` 输出一行；新增多连接回归 7/7 pass；待 v3.12.1 全量预检 GREEN 后关闭。Mac 现场仍待安装 v3.12.1 并观察 auth-token 200。
+
+**教训**：命令输出是“多行记录”时，解析器不能假设“一个 PID 只有一个 name”；同一进程的多连接正是浏览器访问宿主时的常态。
+
+## EB-42 · 2026-12-02 · Windows stale PID 回收依赖 PATH，fake CLI 变孤儿导致全量测试挂起（红色）
+
+**现象**：v3.12.1 全量构建多次卡在 `test/forker.test.mjs`。进程树里能看到 `fake-dsh-cli.mjs --profile web --port 19999` 长时间存活；`node --test` 不退出，`dist/preflight.json` 不更新，构建无输出。
+
+**根因**：测试环境（Doubao agent shell）的 PATH 被裁剪，`C:\Windows\System32` 不在 PATH，`taskkill` 不是可执行命令；`forker.mjs` 的 Windows stale PID 指纹读取用裸 `powershell.exe`，tree-kill 用裸 `taskkill`，在 PATH 缺失时 `spawnSync` 直接 ENOENT，`stalePidMatchesRecord()` 返回 false，`killTree()` 返回 false。测试断言失败后 fake CLI 未被回收，`node --test` 等待该子进程退出，形成“测试套件挂起”而非“明确失败”。
+
+**证据**：`Get-Command taskkill` 在本机 agent shell 报 “not recognized”；`C:\Windows\System32\taskkill.exe` 与 `...\WindowsPowerShell\v1.0\powershell.exe` 均存在。卡住进程 `node ... fake-dsh-cli.mjs --profile web --port 19999` 的父进程是 `node --test ... forker.test.mjs`。
+
+**防线**：
+1. Windows 系统工具用 `%SystemRoot%\System32` 绝对路径解析：`taskkill.exe`、`WindowsPowerShell\v1.0\powershell.exe`；不在 PATH 也不影响 stale PID 识别与 tree-kill。
+2. `test/forker.test.mjs` 的 stale PID 用例在 `finally` 中 `matching.kill('SIGKILL')`，断言失败也不留下子进程。
+3. 全量测试若再次卡住，先查 `fake-dsh-cli` 子进程与 `--test` 进程树，不重复重启构建。
+
+**状态**：v3.12.1 修复；`forker` 30/30 pass（51.9s，PATH 无 taskkill）；待全量预检 GREEN 后关闭。
+
+**教训**：在 Windows 上调用系统工具不能假设 PATH 完整；测试清理必须放在 `finally`，否则失败会伪装成挂起。
+

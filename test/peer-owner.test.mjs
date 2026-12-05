@@ -30,6 +30,23 @@ test('peer-owner: lsof blocks expose the peer UID and PID', () => {
   assert.deepEqual(findLsofPeer(text, 5000, 6000), { pid: 222, uid: 502 })
 })
 
+test('peer-owner: lsof multi-connection blocks keep every peer socket', () => {
+  const text = [
+    'p900', 'cDeepSeek Harness', 'u501',
+    'f62', 'n127.0.0.1:62083->127.0.0.1:51416',
+    'f64', 'n127.0.0.1:62151->127.0.0.1:51416',
+    'f85', 'n127.0.0.1:62449->127.0.0.1:51416',
+    'p1016', 'cDeepSeek Harness', 'u501',
+    'f32', 'n127.0.0.1:51416->127.0.0.1:62083',
+  ].join('\n')
+  const rows = parseLsofOwners(text)
+  assert.equal(rows.filter((row) => row.pid === 900).length, 3)
+  assert.deepEqual(rows[0], { pid: 900, uid: 501, name: '127.0.0.1:62083->127.0.0.1:51416' })
+  assert.deepEqual(findLsofPeer(text, 51416, 62083), { pid: 900, uid: 501 })
+  assert.deepEqual(findLsofPeer(text, 51416, 62151), { pid: 900, uid: 501 })
+  assert.deepEqual(findLsofPeer(text, 51416, 62449), { pid: 900, uid: 501 })
+})
+
 test('peer-owner: /proc/net/tcp rows expose the peer socket UID', () => {
   const header = '  sl  local_address rem_address   st tx_queue:rx_queue tr:tm->when retrnsmt   uid  timeout inode'
   const text = [

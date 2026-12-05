@@ -14,6 +14,7 @@
 // that scope. Third-party packages are always verified.
 import fs from 'node:fs'
 import path from 'node:path'
+import { createRequire } from 'node:module'
 
 export const DEEPSEEK_SCOPE = '@deepseek-ai'
 export const TWINSEARTH_SCOPE = '@twinsearth'
@@ -99,15 +100,68 @@ export function resolveCoreScope({ profileDir = '', roots = [], fallback = DEEPS
   return fallback
 }
 
-/** Installed runtime version, from DSH_VERSION or the CLI package roots. */
-export function resolveDshVersion({ roots = [], env = process.env } = {}) {
+/**
+ * Node module roots that belong to the stock app.asar installation.
+ *
+ * A packaged DSH keeps every `@deepseek-ai/*` core package inside `app.asar`, not in
+ * the profile. `packageRoots()` intentionally lists profile/CLI roots only, so before
+ * v3.12.0 `resolveDshVersion()` returned `''` on a normal macOS/Windows install and the
+ * engines compatibility check was silently skipped (EB-39). These roots are read-only
+ * hints for version resolution; they are never used as a module mirror source.
+ */
+export function stockCoreRoots({ cliPath = '', env = process.env } = {}) {
+  const roots = new Set()
+  const resources = String(env?.DSH_RESOURCES_PATH ?? '').trim()
+    || (typeof process.resourcesPath === 'string' ? process.resourcesPath : '')
+  if (resources) {
+    roots.add(path.join(resources, 'app.asar', 'dsh', 'node_modules'))
+  }
+  const appRoot = String(env?.DSH_APP_ROOT ?? '').trim()
+  if (appRoot) {
+    roots.add(appRoot.endsWith('app.asar')
+      ? path.join(appRoot, 'dsh', 'node_modules')
+      : path.join(appRoot, 'app.asar', 'dsh', 'node_modules'))
+  }
+  const cli = String(cliPath ?? '').trim()
+  if (cli) {
+    const dir = path.dirname(path.resolve(cli))
+    // resources/runtime/cli/bin/dsh[.cmd] -> resources/app.asar/dsh/node_modules
+    roots.add(path.resolve(dir, '..', '..', '..', 'app.asar', 'dsh', 'node_modules'))
+    // Older/short layouts: resources/runtime/bin/dsh -> resources/app.asar/dsh/node_modules
+    roots.add(path.resolve(dir, '..', '..', 'app.asar', 'dsh', 'node_modules'))
+  }
+  return [...roots]
+}
+
+/** Installed runtime version, from DSH_VERSION, profile roots, or the stock app.asar. */
+export function resolveDshVersion({ roots = [], cliPath = '', env = process.env } = {}) {
   const fromEnv = String(env?.DSH_VERSION ?? '').trim()
   if (/^\d+\.\d+\.\d+(?:[-+].*)?$/.test(fromEnv)) return fromEnv
-  for (const root of Array.isArray(roots) ? roots : []) {
+  const candidates = [...(Array.isArray(roots) ? roots : []), ...stockCoreRoots({ cliPath, env })]
+  for (const root of candidates) {
     for (const scope of DSH_SCOPES) {
-      const found = packageManifest(root, `${scope}/dsh`)
-      if (found && typeof found.pkg.version === 'string' && found.pkg.version.trim()) return found.pkg.version.trim()
+      for (const name of [`${scope}/dsh`, `${scope}/dsh-base`]) {
+        const found = packageManifest(root, name)
+        if (found && typeof found.pkg.version === 'string' && found.pkg.version.trim()) return found.pkg.version.trim()
+      }
     }
+  }
+  // Electron's asar-aware resolver can read a manifest that plain fs cannot. This is
+  // the last resort for packaged installs where `app.asar` is not a real directory.
+  const cli = String(cliPath ?? '').trim()
+  if (cli) {
+    try {
+      const requireFromCli = createRequire(path.resolve(cli))
+      const file = requireFromCli.resolve('@deepseek-ai/dsh/package.json')
+      const pkg = readJson(file)
+      if (pkg && typeof pkg.version === 'string' && pkg.version.trim()) return pkg.version.trim()
+    } catch { /* fall through */ }
+    try {
+      const requireFromCli = createRequire(path.resolve(cli))
+      const file = requireFromCli.resolve('@deepseek-ai/dsh-base/package.json')
+      const pkg = readJson(file)
+      if (pkg && typeof pkg.version === 'string' && pkg.version.trim()) return pkg.version.trim()
+    } catch { /* fall through */ }
   }
   return ''
 }

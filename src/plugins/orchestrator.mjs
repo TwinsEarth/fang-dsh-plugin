@@ -818,16 +818,19 @@ export function apply(ctx, config) {
   /** 当前开关期望的分身核心。 */
   const desiredForkCoreMode = () => normalizeCoreMode(forkCoreSettings().mode)
   /**
-   * v3.11.3: stock 核绝不能看到加速核的 `0.0.0-fang-alias` 替身包。
-   * 即使本次没有 reprovision（desired === current === stock），切回/重启前也要清一次，
-   * 否则上一次加速分身写进母 profile 的替身包会让官方核心在下次启动时整排 pending。
+   * Drop fang-owned `0.0.0-fang-alias` stubs from a profile.
+   * Stock launches resolve bare `@deepseek-ai/*` from the profile, so a stray stub
+   * (including one written into the mother through a scope junction) aborts startup.
+   * Only exact ALIAS_STUB_VERSION directories are touched; real packages are kept.
    */
-  const pruneStockCoreAliasStubs = (profileDir, reason) => {
-    const result = pruneAliasStubs(profileDir)
-    if (result?.removed?.length) {
-      try { audit('fang/fork-core-alias-pruned', { profileDir, reason, removed: result.removed }) } catch { /* audit optional */ }
+  const pruneStockCoreAliasStubs = (profileDir, reason = 'stock-sync') => {
+    const target = String(profileDir ?? '').trim()
+    if (!target) return { ok: false, removed: [] }
+    const pruned = pruneAliasStubs(target)
+    if (pruned.removed.length > 0) {
+      try { audit('fang/fork-core-alias-pruned', { profileDir: target, reason, removed: pruned.removed }) } catch { /* audit optional */ }
     }
-    return result
+    return pruned
   }
   /**
    * 开关不是热更新：重新打开（restore/autostart）分身时才应用。
@@ -839,18 +842,19 @@ export function apply(ctx, config) {
     const force = options?.force === true
     const desired = desiredForkCoreMode()
     const current = normalizeCoreMode(task?.coreMode)
-    // v3.11.3: cleanup must happen before the no-op early return. A stock task that was
-    // already stock has no reprovision, but its mother/fork profile may still carry stubs.
-    if (desired === 'stock') {
-      pruneStockCoreAliasStubs(templateDir(), 'sync-stock-mother')
-      if (task?.homeDir && task?.profile) {
-        pruneStockCoreAliasStubs(path.join(task.homeDir, 'profiles', task.profile), 'sync-stock-fork')
-      }
-    }
     // 2026-11-22：重新打开/换核前先捕获元主 Web 的最新插件设置，保证分身与元主同步。
     if (task?.essenceId) {
       captureEssenceRuntimeIfPresent(task.essenceId)
       if (task.essenceId === OFFICIAL_ESSENCE_ID) await repairOfficialEssenceNow()
+    }
+    // v3.11.3: stock is the default and often needs no reprovision, but the mother
+    // profile may still hold stubs written through a pre-fix @deepseek-ai scope link.
+    // Clean both the mother and the fork before deciding whether to reprovision.
+    if (desired === 'stock') {
+      pruneStockCoreAliasStubs(templateDir(), 'mother-stock-sync')
+      if (task?.homeDir && task?.profile) {
+        pruneStockCoreAliasStubs(path.join(task.homeDir, 'profiles', task.profile), 'fork-stock-sync')
+      }
     }
     if (!task || (desired === current && !force)) return { ok: true, switched: false, coreMode: current || desired }
     const f = forker()
@@ -7157,6 +7161,9 @@ export function apply(ctx, config) {
         cliPath: cliPath(),
         // P0 硬约束：即使 forker 默认切到 accelerated，元主运行态也只跑原厂 core。
         coreMode: 'stock',
+        // EB-40：这是用户显式启动，不是自动重启；必须复位该运行态的 crash-loop
+        // 闩锁，否则一次启动失败后第二次点击仍被 quarantined 直接拒绝。
+        resetCrashLoop: true,
         // v3.1.16：原身运行态同样需要母体 dataDir，房主 Router 才能零配置推导
         // 契约 file 桥（contract-outbox）；普通分身在 846/1461/1534 行已有同名注入。
         env: { DSH_FANG_ROLE: 'fork', DSH_FANG_TASK_ID: forkId, DSH_FANG_ESSENCE: '1', DSH_FANG_MOTHER: layout.dataDir, ...forkTempEnv(forkId) },

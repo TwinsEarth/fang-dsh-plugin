@@ -1,36 +1,137 @@
-## v3.11.3（2026-12-01）
-**主题：根治加速核替身包穿透母 profile 导致的 DSH 启动炸弹（macOS / Windows / Linux 同一修法）**
+## v3.12.3（2026-12-03）
+**主题：瓮城品牌标识与母体/分身头部布局收敛：红拱黑拱灰基座 logo、头部去版本号、危险操作并入绿色派生按钮右侧、加速核移入分身区、隐藏右下角信封**
 
-### 修复
-- `src/lib/accelerated-fork.mjs`：写任何 `@deepseek-ai/*` 替身包前，先对 `profile/node_modules/@deepseek-ai` 调 `ensureRealDirectory(..., { preserveEntries:true })`。若该路径是 symlink（POSIX）或 junction（Windows），先断链再建真实目录，并把链后的真实包（`cosmokit`、`schemastery` 等）逐个重新链接/复制回来；`@deepseek-ai` 作用域目录按包逐个物化，绝不再整域链接。`writeAcceleratedForkProfile()` 创建 `profile/node_modules` 后同样先物化，旧整树 junction 先断链。失败返回 `alias-scope-not-real` / `alias-stub-not-real` / `profile-node-modules-not-real`，不写入。
-- `src/lib/accelerated-fork.mjs`：替身包改为条件式导出。加速模块有 `default` 时生成 `export { default } from "<target>"` + `export * from "<target>"`；没有 `default` 时才保留 `import * as NS` + `export default NS`。已核实 8 个核心模块（`dsh-llm`、`dsh-session`、`dsh-agent`、`dsh-tools`、`dsh-system-prompt`、`dsh-user-approval`、`dsh-attachment`、`dsh-subprocess`）都有 `default`，不会再以命名空间对象冒充插件。
-- `src/plugins/orchestrator.mjs`：新增 `pruneStockCoreAliasStubs(profileDir, reason)`；`syncForkCoreMode()` 在 `desired === 'stock'` 时，**早退判断之前**对母 profile（`templateDir()`）与分身 profile（`task.homeDir/profiles/<profile>`）各执行一次 `pruneAliasStubs`。即使 `desired === current === stock && !force`、没有 reprovision，也会清掉上次加速分身遗留的替身包，并写 `fang/fork-core-alias-pruned` 审计。
+### 品牌与界面
+- **新 logo**：`icon.svg` 与 `client.js` 的 `ICON.gate` 统一替换为白底、红色外拱、黑色内拱、灰色基座的「瓮城」标识；按参考图 667×627 的实测比例换算为 64×60 viewBox，缩到 14–24px 仍保留拱门轮廓。主色红 `#C81A1C`、黑 `#1D1D1F`、灰 `#8E8E8E`。
+- **头部去掉版本号**：`renderHeader()` 不再渲染 `.fh-version`，右上角不再显示 `v3.12.x`；运行时版本仍可从状态接口读取。
+- **危险操作移到绿色派生按钮右侧**：`重启母体`、`释放全部内存` 从原位置移入 `.fh-danger-group`，作为 `.fh-actions` 末尾、绿色 `派生新分身` 之后的连续动作组。Safe Mode 下 `解除 Safe Mode` 仍留在顶部 chip，危险组不显示 `释放全部内存`。
+- **加速核改名并移入分身区**：原头部 `分身Core核心加速引擎：官方 / 一键加速` 改为固定文案 `内核引擎加速ing`，位置移到分身区 `.panel-tools` 的 `进行中 N` 之后；档位由 `data-fork-core-mode` 与视觉样式表达，点击仍复用原切换/安装确认逻辑。
+- **隐藏右下角信封**：`sidebar.footer.action` 的收件箱 seat 仍保留 DOM 与 `data-fang-entry="decision-inbox"`，但设置 `hidden` 与 `display:none`，视觉上不再出现；Header 的 `消息 (n)` / `收件箱` 仍是可见入口。
+- **响应式**：1241–1500px 宽度下统计胶囊独占一行，品牌与操作按钮留在首行，确保两个红色按钮仍紧接绿色按钮右侧；≤1240px 维持原有换行策略。
+- **品牌排版**：`.fh-brand` 改为不收缩，`.fh-title` 禁止换行，避免「瓮城」在窄宽度被压成两行。
 
-### 新增
-- `tools/release/profile-diagnostics.mjs`：只读诊断。`findAliasStubs()` 只识别 `version === 0.0.0-fang-alias` 的包；`inspectSubagentCompat()` 检测 `@deepseek-ai/dsh-tool-subagent` 与核心 dsh 的 0.2.x 代际差，stock 安装读不到 core 版本时按已知组合 `0.2.1-rc.5 → 0.2.2-rc.5` 推断，输出 `pnpm add @deepseek-ai/dsh-subagent-claude-code@0.2.2-rc.5 @deepseek-ai/dsh-subagent-codex@0.2.2-rc.5`。
-- `tools/fangctl.mjs`：`doctor` 增加 `alias-stubs`、`subagent-compat` 两项只读检查；两项均纳入安装包 `files`。
-
-### 测试
-- `test/accelerated-alias.test.mjs`：新增 default 导出断言、`@deepseek-ai` scope junction 防穿透、`node_modules` 整树 junction 防穿透；17/17 pass。
-- `test/forker-accelerated-sync.test.mjs`：3/3 pass。
-- `test/profile-diagnostics.test.mjs`：5 例覆盖 alias 识别、0.2.1/0.2.2 代际差、已知组合推断、同代通过、未安装静默；5/5 pass。
-- `test/orchestrator.test.mjs`：新增 stock autostart 在 `desired=current=stock`、无 reprovision 时仍清理母/分身 profile 的控制流测试；1/1 pass。
-- 定向 4 文件：26/26 pass；全量：**1681 pass / 0 fail / 13 skip**（217.0s）；e2e：**126/126**（5.7s）；allow-list routes=130 / findings=0。
+### 回归
+- `test/client-fork-core-dom.test.mjs`：12/12 pass；新增 4 个 v3.12.3 断言（无版本号、危险组位置与顺序、分身区加速核文案/位置、信封 seat 隐藏、logo 三色与 viewBox）。
+- `test/client-inbox-dom.test.mjs` + `test/client-layout-dom.test.mjs` + `test/client-panic-confirm.test.mjs` + `test/fork-core-settings.test.mjs` + 上述 DOM：47/47 pass。
+- 视觉：以真实 `client.js` 渲染后，在 1440 / 1995 宽度截图核对；1440 下红按钮仍在绿色按钮右侧，1995 下头部单行、无版本号，分身区显示「进行中 3 / 内核引擎加速ing」。
 
 ### 门禁（发布前必填，来自 dist/preflight.json）
-- tests: pass=1681 fail=0 skip=13（217.0s）
-- e2e: 126/126（5.7s）
+- tests: pass=1703 fail=0 skip=3（807.5s）
+- e2e: 126/126（94.9s）
+- routes: 130（allowlist findings=0） / crash-safety: 10/10 / main-city source: A
+- build: `dsh-fang-3.12.3.tgz` 983807 bytes / 214 entries / sha256 `62a0c5507c6968a0d1e2c77e5c27639a1d4c55d71e5743af96e5d06da62fcdc0`
+- preflight: GREEN
+
+### 边界（本版明确不做的事）
+- 不改 `/fang/api/fork-core` 的切档语义、持久化字段与安装确认逻辑；只改入口位置与文案。
+- 不改变 Safe Mode 的判定、解除流程与 `释放全部内存` 的可用条件。
+- 不删除收件箱 seat 的 DOM、事件或无障碍语义，只做视觉隐藏；后续如需彻底移除需单独评估。
+- 不修改 DSH 客户端 profile、不热加载、不重启宿主。
+
+### 回滚锚点
+- 上一稳定发布：v3.12.1（npm / GitHub tag / Release 均保留）
+- 本地回滚：`dist/dsh-fang-3.12.1.tgz`
+
+## v3.12.1（2026-12-02）
+**主题：修复 macOS auth-token 宿主属主校验：lsof 同进程多连接逐条解析，角色探测不再卡在“正在探测宿主角色…”**
+
+### 修复
+- **lsof 多连接不再折叠**：`src/lib/peer-owner.mjs` 的 `parseLsofOwners()` 从“每个 PID 只保留最后一条 `n`”改为“每条 `n` 输出一行”。macOS 浏览器进程通常同时持有多个到宿主的 TCP 连接，旧实现会把当前请求的 peer 端口折叠掉，导致 `/fang/api/auth-token` 误判 `peer-connection-not-found`。
+- **保持 fail-closed**：`findLsofPeer()` 仍按 `remotePort -> localPort` 精确匹配；无匹配仍返回 403，不放宽宿主属主校验。
+- **移除侧栏左下角「浮窗」按钮**：保留面板头 `M-07` 浮窗总开关，隐藏/显示与偏好持久化能力不变；jsdom 回归改为断言 footer 不再注册该入口。
+- **Windows 进程回收不再依赖 PATH**：`src/plugins/forker.mjs` 通过 `%SystemRoot%\System32` 绝对路径调用 `taskkill.exe` / `powershell.exe`。此前在 PATH 被裁剪的宿主/测试环境里，stale PID 指纹读取与 tree-kill 会静默失败并留下孤儿 fake CLI，导致全量测试挂起。
+- **回归清理**：`test/forker.test.mjs` 的 stale PID 用例在 `finally` 中强制回收 fake CLI，断言失败也不会让 `node --test` 永久等待子进程。
+- **回归**：`test/peer-owner.test.mjs` 新增同一 PID 三条连接的用例，首条/中间/末条 peer 端口都必须命中。
+
+### 测试
+- `test/peer-owner.test.mjs`：7/7 pass。
+- `peer-owner + profile-compat + stock-core`：21/21 pass。
+- `test/client-inbox-dom.test.mjs`：20/20 pass；确认 side footer 不再注册「浮窗」入口，面板头开关仍可隐藏/恢复全部浮层。
+- `test/forker.test.mjs`：30/30 pass（51.9s）；PATH 无 `taskkill` 时仍能按绝对路径回收 stale PID，fake CLI 子进程无残留。
+- `test/kernel.test.mjs`：版本断言同步到 3.12.1。
+- `test/decision-center.test.mjs`：PJM 600ms 等待窗口断言改为相对 `createdAt`，避免全量负载下墙钟竞态假红。
+- `docs/ERROR-BOOK.md`：新增 EB-41（macOS lsof 多连接折叠）与 EB-42（Windows PATH 缺失导致 stale PID/fake CLI 孤儿与全量测试挂起）。
+
+### 门禁（发布前必填，来自 dist/preflight.json）
+- tests: pass=1699 fail=0 skip=3（527.4s）
+- e2e: 126/126（40.5s）
+- routes: 130（allowlist findings=0） / crash-safety: 10/10 / main-city source: A
+- build: `dsh-fang-3.12.1.tgz` 983297 bytes / 214 entries / sha256 `7088b35f…d6373`
+- preflight: GREEN
+
+### 边界（本版明确不做的事）
+- 只修 macOS lsof 路径；Windows netstat、Linux `/proc` 不变。
+- 不修改 Mac 现场 profile、不重启、不热加载；现场恢复需用户明确授权。
+- 不改变 v3.12.0 的 stock 核心逐出、crash-loop 复位、pnpm peer 策略。
+
+### 回滚锚点
+- 上一稳定发布：v3.12.0（npm / GitHub tag / Release 均保留）
+- 本地回滚：`dist/dsh-fang-3.12.0.tgz`
+
+## v3.12.0（2026-12-02）
+**主题：修复元主 Web 启动失败：运行态旧核心覆盖 app.asar、宿主版本解析为空、显式启动不复位 crash-loop**
+
+### 修复
+- **stock spawn 前逐出旧核心**：新增 `src/lib/stock-core.mjs`。`@deepseek-ai` scope 是指向共享模板的 symlink（POSIX）或 Junction（Windows）时，`materializeDirectoryLink()` 先断链物化成 fork 自己的真实目录，再逐出与宿主版本不一致的 29 个核心包；保留 `dsh-subagent-claude-code`、`dsh-subagent-codex` 两个本地 provider。被逐出的链接只删 fork 自己的链接，真实目录移入 `<profile>/.fang-core-archive/<timestamp>/` 并写 `removed.json`，可回滚。
+- **宿主版本必须来自安装**：`resolveDshVersion()` 增加 `cliPath` / `env`，覆盖 `process.resourcesPath/app.asar/dsh/node_modules`、`DSH_RESOURCES_PATH`、`DSH_APP_ROOT` 与 CLI 路径推导，并用 `createRequire(cliPath).resolve('@deepseek-ai/dsh/package.json')` 兜底。`forker.spawn()` 的 stock 分支单独求宿主版本；profile 本地旧 `@deepseek-ai/dsh` 不再“自证同代”而跳过清理。
+- **显式启动复位 crash-loop**：`startEssenceRuntime()` 调 `f.spawn()` 时新增 `resetCrashLoop: true`；用户显式点“启动元主 Web”会清掉该 fork 的 `crashTimes/crashCount/quarantined`，只给一次干净启动机会。自动重启仍走原退避策略。
+- **运行态 pnpm 不再自动装回旧 peer**：`ensureEssenceRuntimePnpmConfig()` 增加 `autoInstallPeers: false`；只影响运行态 profile，不改母体供应链策略。
+- **只读核心代际诊断**：`profile-diagnostics.mjs` 新增 `inspectStockCoreSkew()`；`fangctl doctor` 增加 `core-skew`。无法解析宿主版本时返回 `not-inspectable` 且 `ok:true`，CLI 场景不误报。
+
+### 测试
+- `test/stock-core.test.mjs`（新增）：5/5 pass；覆盖 linked scope 物化逐出、同代保留、真实旧目录归档、无宿主版本不变更、provider 不误判。
+- `test/profile-compat.test.mjs`：9/9 pass；新增 app.asar / CLI 路径版本解析。
+- `test/profile-diagnostics.test.mjs`：6/6 pass；新增 `inspectStockCoreSkew`。
+- `test/forker.test.mjs`：30/30 pass。
+- `test/orchestrator.test.mjs`：`startEssenceRuntime` 定向 1/1 pass，断言 `resetCrashLoop === true`。
+- `docs/ERROR-BOOK.md`：新增 EB-38（旧核覆盖 app.asar）、EB-39（app.asar 版本解析为空）、EB-40（显式启动不复位 crash-loop）。
+
+### 门禁（发布前必填，来自 dist/preflight.json）
+- tests: pass=1698 fail=0 skip=3（813.8s）
+- e2e: 126/126（111.1s）
+- routes: 130（allowlist findings=0） / crash-safety: 10/10
+- build: `dsh-fang-3.12.0.tgz` 982989 bytes / 214 entries / sha256 `bbd1dfb6…df25b`
+- preflight: GREEN
+
+### 边界（本版明确不做的事）
+- 不修改 Mac 现场 profile、不热加载 DSH；现场恢复需用户另行明确授权。
+- 不自动升级 `dsh-subagent-claude-code` / `dsh-subagent-codex` 0.2.1 provider；只保留。
+- 不自动重写运行态/merged 模板的历史 `pnpm-lock.yaml`。
+- 不改变加速核 3.5.0 包内容、1 GiB 体积门禁与 fail-closed 语义。
+
+### 回滚锚点
+- 升级前快照/上一代目录：active-v3.12.0-pre（母体）；merged-v3.12.0-pre（原身）；plugin-snapshot-<ts>（插件层）
+- 上一稳定发布：v3.11.3（npm / GitHub tag / Release 均保留）
+
+## v3.11.3（2026-12-01）
+**主题：修复加速内核替身包穿透母 profile：断链物化、stock 清理、default 导出**
+
+### 修复
+- **替身包不再写穿母 profile**：`src/lib/accelerated-fork.mjs` 新增 `ensureRealDirectory()`。写 `@deepseek-ai/*` 替身包前，先 `lstat` 检查 `profile/node_modules/@deepseek-ai`；若它是指向母 profile 的 symlink（POSIX）或 Junction（Windows），先断链再建 fork 自己的真实目录。`preserveEntries:true` 会把原有非替身包（如 `cosmokit`、`schemastery`）以逐项链接/复制方式保留，fork 仍能解析真包；`writeAliasStubs()` 对每个 stub 根目录再执行一次，绝不跟着链接写。`writeAcceleratedForkProfile()` 对旧 profile 的整棵 `node_modules` Junction 同样先断链，避免后续 fang junction、插件复制、替身包写入穿透。
+- **stock 无 reprovision 也清理母 profile**：`src/plugins/orchestrator.mjs` 新增 `pruneStockCoreAliasStubs()`；`syncForkCoreMode()` 在计算 `desired/current` 后、早退判断之前，只要 `desired === 'stock'`，就对母 profile（`templateDir()`）和分身 profile 各执行一次 `pruneAliasStubs()`。即使 `desired === current === stock && !force` 直接返回，也会先清掉遗留的 `0.0.0-fang-alias`；有删除时写审计 `fang/fork-core-alias-pruned`。
+- **替身包改为条件式 default 导出**：目标模块有 `export default` 时生成 `export { default } from …` + `export * from …`，Cordis 拿到真实插件对象；无 default 的库（`dsh-scope`、`dsh-brand`、`dsh-mcp-client`、`dsh-skill-filesystem`、`dsh-timeout`、`dsh-typert-protocol`）才回退 `import * as NS` + `export default NS`，避免硬写 `export { default }` 造成 ESM link 错误。坏桩最多不可用，不再变成 `invalid plugin … received object` 炸启动。
+- **subagent 兼容项只读检测**：新增 `tools/release/profile-diagnostics.mjs`，`fangctl doctor` 增加 `alias-stubs` 与 `subagent-compat` 两项。能识别 `@deepseek-ai/dsh-tool-subagent@0.2.1-rc.5` 与核心 `0.2.2-rc.5` 的代际差（含 stock 安装读不到 core 版本时按已知组合推断），并给出 `pnpm add @deepseek-ai/dsh-subagent-claude-code@0.2.2-rc.5 @deepseek-ai/dsh-subagent-codex@0.2.2-rc.5`。本项**不自动修改 profile**，只报告与给命令。
+
+### 测试
+- `test/accelerated-alias.test.mjs`：新增「断链 `@deepseek-ai` scope 后母 profile 不收 stub、fork 仍保留 sentinel 真包」「root default 是插件对象而非命名空间」；覆盖有/无 default 两种 stub。
+- `test/forker-accelerated-sync.test.mjs`：新增「预置整棵 `node_modules` Junction 被断链、绝不写穿」；fake plugin 增加服务端 `@deepseek-ai/dsh-client-locale` import。
+- `test/orchestrator.test.mjs`：新增「stock autostart 在 desired=current=stock、无 reprovision 时仍 prune 母 profile 替身包」控制流测试。
+- `test/profile-diagnostics.test.mjs`：5 例覆盖 alias stub 识别、0.2.1/0.2.2 代际差、已知组合推断、同代通过、未安装静默。
+- `docs/ERROR-BOOK.md`：新增红线清单 R1–R5 与 EB-34–EB-37（跨平台误判、未做三平台取证、旧源码树误用、错误本登记滞后）。
+
+### 门禁（发布前必填，来自 dist/preflight.json）
+- tests: pass=1691 fail=0 skip=3（696.3s）
+- e2e: 126/126（91.6s）
 - routes: 130（allowlist findings=0） / plugins: 16
 - preflight: GREEN
 
-### 边界
-- 不修改用户 DSH profile、不热加载宿主、不重启宿主；替身包清理只在 fang 自己的 `syncForkCoreMode(stock)` 路径发生。
-- 不升级/不降级用户 profile 里的 subagent 依赖；`doctor` 只报告建议命令。
-- 不改变加速核 3.5.0 包内容与 1 GiB 体积门禁。
+### 边界（本版明确不做的事）
+- 不自动清理用户真实 profile、不自动升级 subagent 依赖；`fangctl doctor` 只报告并给命令，执行需用户明确授权。
+- 不热加载/热替换 DSH profile；本版只发 npm / GitHub Release / 本地交付。
+- 不改变加速核 3.5.0 包内容、1 GiB 体积门禁与 fail-closed 语义。
 
 ### 回滚锚点
-- 上一稳定发布：v3.11.2（npm / GitHub tag / Release 均保留）。
-- 本地回滚：使用 `dist/dsh-fang-3.11.2.tgz` 重新部署；已删除的替身包不恢复（它们本来就是错误产物）。
+- 升级前快照/上一代目录：active-v3.11.3-pre（母体）；merged-v3.11.3-pre（原身）；plugin-snapshot-<ts>（插件层）
 
 ## v3.11.2（2026-12-01）
 **主题：根治 macOS 加速核安装：npm 解析与 registry 隔离**

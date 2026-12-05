@@ -63,6 +63,7 @@ for (const rel of files) {
     let text = fs.readFileSync(src, 'utf8')
     // The published package is `@twinsearth/fang-dsh-plugin`, so bundle row names and client ids must match it.
     text = text.split('@local/dsh-fang').join(PUBLISH_NAME)
+    text = text.split('@local/fang-dsh-plugin').join(PUBLISH_NAME)
     fs.writeFileSync(dest, text, 'utf8')
   } else {
     fs.copyFileSync(src, dest)
