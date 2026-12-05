@@ -1455,8 +1455,12 @@ export function apply(ctx, config) {
 
   const aiPersistence = () => {
     if (!cfg.persistAiKey) return { backend: 'disabled', available: false, enabled: false, saved: false, reason: null, encryptedAtRest: 'none' }
+    // v3.13.1：状态接口不再触发同步 DPAPI 探测；探测未完成时如实报 probing。
+    const capabilities = typeof aiSecretStore.peekCapabilities === 'function'
+      ? aiSecretStore.peekCapabilities()
+      : aiSecretStore.capabilities()
     return {
-      ...aiSecretStore.capabilities(),
+      ...capabilities,
       enabled: true,
       saved: Boolean(aiConfig && String(aiConfig.source ?? '').startsWith('os:')),
     }
@@ -2602,20 +2606,35 @@ export function apply(ctx, config) {
   }
 
   // Key 持久化（OS 钥匙串/DPAPI）：env 优先；否则尝试恢复上次保存的配置。
-  if (!aiConfig && cfg.persistAiKey) {
-    try {
-      const saved = aiSecretStore.load()
-      if (saved) {
+  // v3.13.1：整段改为 apply 返回后的异步恢复。DPAPI 探测 + 解密需要拉起 PowerShell，
+  // 同步执行会把宿主事件循环卡住数秒，导致 DSH web shell 在 loader 注入前先渲染。
+  // 恢复完成前 aiStatus() 的 persistence 如实返回 probing；恢复失败只是不用持久化 key，不影响其他功能。
+  let aiRestoreStarted = false
+  const restorePersistedAi = () => {
+    if (aiRestoreStarted || aiConfig || !cfg.persistAiKey || disposed) return
+    aiRestoreStarted = true
+    void Promise.resolve()
+      .then(async () => {
+        const saved = typeof aiSecretStore.loadAsync === 'function'
+          ? await aiSecretStore.loadAsync()
+          : aiSecretStore.load()
+        if (disposed || !saved || aiConfig) return
         const restored = configureAi({ ...saved, source: 'persistence' })
         if (restored.ok) {
           try { ctx.logger?.info?.(`[decision-center] AI key restored from ${saved.backend}`) } catch { /* ignore */ }
         } else {
           try { ctx.logger?.warn?.(`[decision-center] persisted AI key ignored: ${restored.reason}`) } catch { /* ignore */ }
         }
-      }
-    } catch (error) {
-      try { ctx.logger?.warn?.(`[decision-center] AI key restore failed: ${String(error?.message ?? error)}`) } catch { /* ignore */ }
-    }
+      })
+      .catch((error) => {
+        try { ctx.logger?.warn?.(`[decision-center] AI key restore failed: ${String(error?.message ?? error)}`) } catch { /* ignore */ }
+      })
+  }
+  // 让路由注册 / ctx.provide 先完成，再开始探测；setTimeout(0) 不阻塞宿主启动。
+  {
+    const kickoff = setTimeout(() => { restorePersistedAi() }, 0)
+    kickoff.unref?.()
+    try { ctx.effect(() => () => clearTimeout(kickoff)) } catch { /* fake ctx */ }
   }
 
   return service

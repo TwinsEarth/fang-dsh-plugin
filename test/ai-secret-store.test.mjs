@@ -96,3 +96,65 @@ test('ai-secret-store: corrupt blob degrades to null instead of throwing', () =>
     fs.rmSync(dataDir, { recursive: true, force: true })
   }
 })
+
+// v3.13.1：启动路径零同步子进程 + 异步恢复后同步 getter 不再拉起进程。
+test('ai-secret-store: peekCapabilities never probes synchronously before warm()', async () => {
+  const dataDir = tmp()
+  let syncCalls = 0
+  const countingRunner = (...args) => { syncCalls += 1; return dpapiRunner(...args) }
+  try {
+    const store = createAiSecretStore({ dataDir, platform: 'win32', runner: countingRunner, asyncRunner: async (...args) => dpapiRunner(...args) })
+    const peek = store.peekCapabilities()
+    assert.equal(syncCalls, 0, 'status read must not spawn a synchronous PowerShell probe')
+    assert.equal(peek.pending, true)
+    assert.equal(peek.backend, 'probing')
+    assert.equal(peek.available, false)
+    const warm = await store.warm()
+    assert.equal(warm.backend, 'dpapi')
+    assert.equal(store.peekCapabilities().pending, false)
+    assert.equal(store.capabilities().available, true)
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true })
+  }
+})
+
+test('ai-secret-store: loadAsync restores the same secret without the sync runner', async () => {
+  const dataDir = tmp()
+  try {
+    const writer = createAiSecretStore({ dataDir, platform: 'win32', runner: dpapiRunner })
+    const saved = writer.save({ provider: 'deepseek', model: 'm', baseUrl: 'https://api.deepseek.com/v1', apiKey: 'async-key-0123456789' })
+    assert.equal(saved.ok, true)
+    let syncCalls = 0
+    const reader = createAiSecretStore({
+      dataDir,
+      platform: 'win32',
+      runner: (...args) => { syncCalls += 1; return dpapiRunner(...args) },
+      asyncRunner: async (...args) => dpapiRunner(...args),
+    })
+    assert.equal(reader.peekCapabilities().pending, true)
+    const loaded = await reader.loadAsync()
+    assert.equal(syncCalls, 0, 'loadAsync must not use the synchronous runner')
+    assert.equal(loaded.apiKey, 'async-key-0123456789')
+    assert.equal(loaded.source, 'os:dpapi')
+    assert.equal(reader.capabilities().available, true, 'detection cache is shared with sync getters')
+    assert.equal(await reader.loadAsync() !== null, true)
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true })
+  }
+})
+
+test('ai-secret-store: loadAsync without metadata never probes a backend', async () => {
+  const dataDir = tmp()
+  let probes = 0
+  try {
+    const store = createAiSecretStore({
+      dataDir,
+      platform: 'win32',
+      asyncRunner: async (...args) => { probes += 1; return dpapiRunner(...args) },
+    })
+    assert.equal(await store.loadAsync(), null)
+    assert.equal(probes, 0, 'no metadata on disk means no PowerShell at boot')
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true })
+  }
+})

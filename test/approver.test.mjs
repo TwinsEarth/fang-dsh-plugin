@@ -940,3 +940,54 @@ test('v2 hardening: invalid/unknown answer files are consumed instead of polled 
     removeTree(root)
   }
 })
+
+// v3.13.1：ACL 检查异步化（icacls 不再同步阻塞宿主事件循环），并且 fail-closed。
+test('v3.13.1: apply() with ACL check enabled does not block the event loop', async () => {
+  const root = tempRoot()
+  const startedAt = Date.now()
+  const ctx = makeBridgeCtx(root, { fileBridgePollMs: 20 }) // bridgeAclCheck 默认 true
+  const applyMs = Date.now() - startedAt
+  try {
+    assert.ok(applyMs < 500, `apply must return immediately, took ${applyMs}ms`)
+    // 检查未完成前（或失败时）bridge 不能是 enabled:true。
+    const first = ctx.get(SERVICE.approver).status().bridge
+    assert.ok(first.enabled !== true || first.checked === true)
+    const settled = await waitFor(() => ctx.get(SERVICE.approver).status().bridge.checked === true, { timeout: 10000 })
+    assert.equal(settled, true, 'async ACL probe must settle')
+    // 探测最终给出确定结论（ok 或明确失败原因），不允许永远停在 unchecked。
+    const final = ctx.get(SERVICE.approver).status().bridge
+    assert.equal(typeof final.enabled, 'boolean')
+  } finally {
+    ctx.dispose()
+    removeTree(root)
+  }
+})
+
+test('v3.13.1: bridge stays fail-closed until the ACL probe resolves', async () => {
+  const root = tempRoot()
+  const ctx = makeBridgeCtx(root, { fileBridgePollMs: 20, bridgeAclCheck: true })
+  const service = ctx.get(SERVICE.approver)
+  const dataDir = path.join(root, 'data')
+  try {
+    fs.mkdirSync(dataDir, { recursive: true })
+    // 立即写入 command；如果 ACL 还没结论，命令必须留在盘上不被执行。
+    fs.writeFileSync(
+      path.join(dataDir, BRIDGE_FILES.command),
+      JSON.stringify({ action: 'request', kind: 'bridge', risk: 'yellow', title: 'early', detail: 'x', ttlMs: 5000 }),
+    )
+    if (service.status().bridge.checked !== true) {
+      assert.equal(service.pending().length, 0, 'no bridge command may run before the ACL verdict')
+    }
+    const consumed = await waitFor(() => service.pending().length === 1, { timeout: 12000 })
+    // Windows 上 icacls 通常在临时目录返回 ok（继承的只读条目不判危险）；若环境判定为不可写则命令应被拒绝。
+    if (service.status().bridge.enabled === true) {
+      assert.equal(consumed, true, 'bridge must start working once the ACL probe passed')
+    } else {
+      assert.equal(consumed, false)
+      assert.equal(service.pending().length, 0)
+    }
+  } finally {
+    ctx.dispose()
+    removeTree(root)
+  }
+})

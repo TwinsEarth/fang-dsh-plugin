@@ -15,7 +15,7 @@
 // 若 backend 不可用 => available=false，调用方必须退回「仅内存」，绝不写明文。
 import fs from 'node:fs'
 import path from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 
 import { ensureDir, writeJsonAtomic } from '../kernel/index.mjs'
 
@@ -38,6 +38,47 @@ const PS_UNPROTECT = [
   '$raw=[System.Security.Cryptography.ProtectedData]::Unprotect($bytes,$null,[System.Security.Cryptography.DataProtectionScope]::CurrentUser)',
   '[Console]::Out.Write([Convert]::ToBase64String($raw))',
 ].join('; ')
+
+/**
+ * 默认异步 runner：stdin 传 secret，stdout 回结果；不把 secret 放进 argv。
+ * v3.13.1 供启动路径使用 —— 同步 spawnSync 会在宿主 apply() 里卡住事件循环。
+ */
+export function asyncRunner(command, args, input = '', { timeoutMs = 15000 } = {}) {
+  return new Promise((resolve) => {
+    let child
+    let stdout = ''
+    let stderr = ''
+    let settled = false
+    let timer = null
+    const finish = (result) => {
+      if (settled) return
+      settled = true
+      if (timer) clearTimeout(timer)
+      resolve({ ok: result.status === 0, status: result.status ?? -1, stdout: stdout.trim(), stderr: stderr.trim(), error: result.error ?? '' })
+    }
+    try {
+      child = spawn(command, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+    } catch (error) {
+      finish({ status: -1, error: String(error?.message ?? error) })
+      return
+    }
+    try { child.unref?.() } catch { /* optional */ }
+    child.stdout?.setEncoding('utf8')
+    child.stderr?.setEncoding('utf8')
+    child.stdout?.on('data', (chunk) => { stdout += String(chunk) })
+    child.stderr?.on('data', (chunk) => { stderr += String(chunk) })
+    child.once('error', (error) => finish({ status: -1, error: String(error?.message ?? error) }))
+    child.once('close', (code) => finish({ status: code }))
+    if (timeoutMs > 0) {
+      timer = setTimeout(() => {
+        try { child.kill() } catch { /* best effort */ }
+        finish({ status: -1, error: `timeout after ${timeoutMs}ms` })
+      }, timeoutMs)
+      timer.unref?.()
+    }
+    try { child.stdin?.end(String(input ?? ''), 'utf8') } catch { /* child may already be gone */ }
+  })
+}
 
 /** 默认 runner：同步执行，stdin 传 secret，stdout 回结果；不把 secret 放进 argv。 */
 export function defaultRunner(command, args, input = '') {
@@ -63,6 +104,19 @@ export function detectSecretBackend({ platform = process.platform, runner = defa
   return { backend: 'unavailable', available: false, reason: platform === 'darwin' ? 'keychain-not-implemented' : 'platform-unsupported' }
 }
 
+/** 异步探测：与 detectSecretBackend 同判定，但不在宿主事件循环上阻塞。 */
+export async function detectSecretBackendAsync({ platform = process.platform, runner = asyncRunner } = {}) {
+  if (platform === 'win32') {
+    const probe = await runner('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Add-Type -AssemblyName System.Security; "ok"'])
+    return probe.ok ? { backend: 'dpapi', available: true } : { backend: 'unavailable', available: false, reason: 'dpapi-probe-failed' }
+  }
+  if (platform === 'linux') {
+    const probe = await runner('secret-tool', ['--version'])
+    return probe.ok ? { backend: 'secret-service', available: true } : { backend: 'unavailable', available: false, reason: 'secret-tool-missing' }
+  }
+  return { backend: 'unavailable', available: false, reason: platform === 'darwin' ? 'keychain-not-implemented' : 'platform-unsupported' }
+}
+
 /**
  * @param {{dataDir:string, platform?:string, runner?:Function, service?:string, logger?:object}} options
  */
@@ -77,9 +131,40 @@ export function createAiSecretStore(options = {}) {
   const blobFile = path.join(dataDir, SECRET_BLOB_FILE)
   // 懒探测：只有真正需要持久化/读取能力时才执行后端探测（测试/未配置 AI 时零开销）。
   let detection = null
+  let detectionPromise = null
   const ensureBackend = () => {
     if (detection === null) detection = detectSecretBackend({ platform, runner })
     return detection
+  }
+  /**
+   * v3.13.1：异步探测并回填缓存。完成后同步 getter/capabilities() 不再触发子进程，
+   * 所以状态接口（apply 首屏会读）零启动成本。
+   */
+  const ensureBackendAsync = () => {
+    if (detection !== null) return Promise.resolve(detection)
+    if (!detectionPromise) {
+      detectionPromise = detectSecretBackendAsync({ platform, runner: options.asyncRunner ?? asyncRunner })
+        .then((result) => { detection = result; return result })
+        .catch((error) => {
+          detection = { backend: 'unavailable', available: false, reason: 'probe-failed', detail: String(error?.message ?? error) }
+          return detection
+        })
+    }
+    return detectionPromise
+  }
+  const decryptAsync = async (payload) => {
+    const detected = await ensureBackendAsync()
+    if (detected.backend === 'dpapi') {
+      const out = await (options.asyncRunner ?? asyncRunner)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PS_UNPROTECT], String(payload ?? ''))
+      if (!out.ok || !out.stdout) return { ok: false, reason: 'dpapi-unprotect-failed', detail: out.stderr || out.error }
+      try { return { ok: true, secretJson: Buffer.from(out.stdout, 'base64').toString('utf8') } } catch { return { ok: false, reason: 'dpapi-decode-failed' } }
+    }
+    if (detected.backend === 'secret-service') {
+      const out = await (options.asyncRunner ?? asyncRunner)('secret-tool', ['lookup', 'service', service, 'slot', 'api-key'])
+      if (!out.ok || !out.stdout) return { ok: false, reason: 'secret-tool-lookup-failed', detail: out.stderr || out.error }
+      return { ok: true, secretJson: out.stdout }
+    }
+    return { ok: false, reason: 'secret-backend-unavailable' }
   }
 
   const readJson = (file) => {
@@ -123,9 +208,58 @@ export function createAiSecretStore(options = {}) {
     get available() { return ensureBackend().available === true },
     get reason() { return ensureBackend().reason ?? null },
     service,
+    /**
+     * v3.13.1：探测尚未完成时返回 pending，而不是同步拉起 PowerShell。
+     * 这样 apply() 首屏的 status/aiStatus 不再产生子进程；真实能力在 loadAsync 后回填。
+     */
+    peekCapabilities() {
+      const detected = detection
+      if (detected) {
+        return { backend: detected.backend, available: detected.available === true, reason: detected.reason ?? null, encryptedAtRest: detected.backend === 'dpapi' ? 'dpapi-user' : detected.backend === 'secret-service' ? 'os-secret-service' : 'none', pending: false }
+      }
+      if (process.platform !== 'win32' && process.platform !== 'linux') {
+        const known = ensureBackend()
+        return { backend: known.backend, available: known.available === true, reason: known.reason ?? null, encryptedAtRest: 'none', pending: false }
+      }
+      return { backend: 'probing', available: false, reason: null, encryptedAtRest: 'none', pending: true }
+    },
+    /** 预热线程外的 backend 探测；幂等。返回最终能力（与 capabilities() 同形状）。 */
+    async warm() {
+      await ensureBackendAsync()
+      return this.capabilities()
+    },
     capabilities() {
       const detection = ensureBackend()
       return { backend: detection.backend, available: detection.available === true, reason: detection.reason ?? null, encryptedAtRest: detection.backend === 'dpapi' ? 'dpapi-user' : detection.backend === 'secret-service' ? 'os-secret-service' : 'none' }
+    },
+    /** 异步读取持久化配置：与 load() 同语义，但不阻塞事件循环（供 apply 启动路径使用）。 */
+    async loadAsync() {
+      // 没有落盘元数据时不要探测 backend（避免无 AI 配置的宿主每次启动都拉起 PowerShell）。
+      if (!fs.existsSync(metaFile)) return null
+      const detected = await ensureBackendAsync()
+      if (!detected.available) return null
+      const meta = readJson(metaFile)
+      if (!meta || meta.backend !== detected.backend) return null
+      let payload = ''
+      try { payload = fs.existsSync(blobFile) ? fs.readFileSync(blobFile, 'utf8') : '' } catch { payload = '' }
+      if (detected.backend === 'dpapi' && !payload) return null
+      const decrypted = await decryptAsync(payload)
+      if (!decrypted.ok) { log('warn', `load failed: ${decrypted.reason}`); return null }
+      let secret = null
+      try { secret = JSON.parse(decrypted.secretJson) } catch { return null }
+      const apiKey = String(secret?.apiKey ?? '').trim()
+      if (!apiKey) return null
+      return {
+        provider: String(meta.provider ?? 'custom'),
+        model: String(meta.model ?? ''),
+        baseUrl: String(meta.baseUrl ?? ''),
+        apiKey,
+        ...(Array.isArray(secret.profiles) ? { profiles: secret.profiles } : {}),
+        ...(secret.routes && typeof secret.routes === 'object' ? { routes: secret.routes } : {}),
+        ...(secret.modelByLevel && typeof secret.modelByLevel === 'object' ? { modelByLevel: secret.modelByLevel } : {}),
+        source: `os:${detected.backend}`,
+        backend: detected.backend,
+      }
     },
     /** 保存 { provider, model, baseUrl, apiKey }；失败返回 ok:false，调用方保持仅内存。 */
     save(config = {}) {

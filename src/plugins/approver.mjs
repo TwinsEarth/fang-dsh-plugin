@@ -31,7 +31,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import {
   AUDIT,
   SERVICE,
@@ -226,36 +226,66 @@ function thresholdHit(value, threshold) {
  * local-only compatibility path; if the directory is writable by broad principals
  * we disable it rather than expose command execution to any local process.
  */
-function checkBridgeAcl(dir) {
-  try {
-    const st = fs.statSync(dir)
-    if (process.platform !== 'win32') {
-      if (typeof process.getuid === 'function' && st.uid !== process.getuid()) {
-        return { ok: false, reason: 'bridge-dir-not-owned' }
-      }
-      if ((st.mode & 0o022) !== 0) return { ok: false, reason: 'bridge-dir-group-or-world-writable' }
-      return { ok: true, platform: 'posix', mode: st.mode & 0o777 }
+/**
+ * Best-effort platform ACL check for the file-bridge directory. The bridge is a
+ * local-only compatibility path; if the directory is writable by broad principals
+ * we disable it rather than expose command execution to any local process.
+ *
+ * v3.13.1: the POSIX part stays synchronous, but the Windows `icacls` probe is
+ * asynchronous — a synchronous child process on the host's boot path stalls the
+ * whole event loop for up to 5 s, which is long enough for the DSH web shell to
+ * render an un-injected index (the "bootstrap facade is missing" symptom).
+ * `probeBridgeAcl` never resolves before icacls answers; callers must fail closed
+ * while it is pending.
+ */
+function interpretBridgeAcl(dir, st, output = '') {
+  if (process.platform !== 'win32') {
+    if (typeof process.getuid === 'function' && st.uid !== process.getuid()) {
+      return { ok: false, reason: 'bridge-dir-not-owned' }
     }
-    const output = execFileSync('icacls', [dir], { encoding: 'utf8', timeout: 5000, windowsHide: true })
-    const broadPrincipal = /(everyone|builtin\\users|authenticated users|interactive|iusr|iis_iusrs)/i
-    // Only a write-capable grant from a broad principal is dangerous; inherited read-only
-    // entries (e.g. `(I)(OI)(CI)(RX)` on a temp dir) must not disable the bridge.
-    const writeGrant = /\((?:F|M|W|WD|AD|WO|GA)\)/i
-    const resolved = path.resolve(dir).toLowerCase()
-    let checked = 0
-    for (const rawLine of String(output).split(/\r?\n/)) {
-      let line = rawLine.trim()
-      if (!line) continue
-      if (line.toLowerCase().startsWith(resolved)) line = line.slice(path.resolve(dir).length).trim()
-      if (!line.includes(':')) continue
-      checked += 1
-      if (broadPrincipal.test(line) && writeGrant.test(line)) return { ok: false, reason: 'bridge-dir-world-writable', detail: line }
-    }
-    if (checked === 0) return { ok: false, reason: 'bridge-acl-unreadable' }
-    return { ok: true, platform: 'win32' }
-  } catch (error) {
-    return { ok: false, reason: 'bridge-acl-check-failed', error: String(error?.message ?? error) }
+    if ((st.mode & 0o022) !== 0) return { ok: false, reason: 'bridge-dir-group-or-world-writable' }
+    return { ok: true, platform: 'posix', mode: st.mode & 0o777 }
   }
+  const broadPrincipal = /(everyone|builtin\\users|authenticated users|interactive|iusr|iis_iusrs)/i
+  // Only a write-capable grant from a broad principal is dangerous; inherited read-only
+  // entries (e.g. `(I)(OI)(CI)(RX)` on a temp dir) must not disable the bridge.
+  const writeGrant = /\((?:F|M|W|WD|AD|WO|GA)\)/i
+  const resolved = path.resolve(dir).toLowerCase()
+  let checked = 0
+  for (const rawLine of String(output).split(/\r?\n/)) {
+    let line = rawLine.trim()
+    if (!line) continue
+    if (line.toLowerCase().startsWith(resolved)) line = line.slice(path.resolve(dir).length).trim()
+    if (!line.includes(':')) continue
+    checked += 1
+    if (broadPrincipal.test(line) && writeGrant.test(line)) return { ok: false, reason: 'bridge-dir-world-writable', detail: line }
+  }
+  if (checked === 0) return { ok: false, reason: 'bridge-acl-unreadable' }
+  return { ok: true, platform: 'win32' }
+}
+
+function probeBridgeAcl(dir) {
+  if (process.platform !== 'win32') {
+    try { return Promise.resolve(interpretBridgeAcl(dir, fs.statSync(dir))) } catch (error) {
+      return Promise.resolve({ ok: false, reason: 'bridge-acl-check-failed', error: String(error?.message ?? error) })
+    }
+  }
+  return new Promise((resolve) => {
+    let child
+    try {
+      child = execFile('icacls', [dir], { encoding: 'utf8', timeout: 5000, windowsHide: true }, (error, stdout) => {
+        if (error) { resolve({ ok: false, reason: 'bridge-acl-check-failed', error: String(error?.message ?? error).slice(0, 300) }); return }
+        try { resolve(interpretBridgeAcl(dir, fs.statSync(dir), stdout)) } catch (statError) {
+          resolve({ ok: false, reason: 'bridge-acl-check-failed', error: String(statError?.message ?? statError) })
+        }
+      })
+    } catch (error) {
+      resolve({ ok: false, reason: 'bridge-acl-check-failed', error: String(error?.message ?? error) })
+      return
+    }
+    // Never keep the host alive because of a hung ACL probe.
+    try { child?.unref?.() } catch { /* optional */ }
+  })
 }
 
 function stableStringify(value) {
@@ -305,17 +335,38 @@ export function apply(ctx, config) {
   const bridgeSecret = String(process.env.FANG_BRIDGE_SECRET ?? cfg.bridgeSecret ?? '').trim()
   let bridgeAcl = null
   let bridgeSecurityChecked = false
+  // v3.13.1: the ACL probe runs off the event loop's critical path. Until it
+  // settles the bridge stays closed (fail-closed), exactly as when icacls fails.
+  let bridgeProbe = null
+  let disposedBridgeProbe = false
   const ensureBridgeSecurity = () => {
-    if (bridgeSecurityChecked) return bridgeAcl?.ok === true
-    bridgeSecurityChecked = true
+    if (disposedBridgeProbe) return false
     if (!cfg.bridgeAclCheck) {
       bridgeAcl = { ok: true, skipped: true }
+      bridgeSecurityChecked = true
       return true
     }
-    try { ensureDir(dataDir) } catch { /* check will fail closed below */ }
-    bridgeAcl = checkBridgeAcl(dataDir)
-    if (!bridgeAcl.ok) logger('warn', `[fang-approver] file bridge disabled: ${bridgeAcl.reason}`)
-    return bridgeAcl.ok === true
+    if (!bridgeProbe) {
+      bridgeProbe = Promise.resolve()
+        .then(() => {
+          try { ensureDir(dataDir) } catch { /* check will fail closed below */ }
+          return probeBridgeAcl(dataDir)
+        })
+        .then((result) => {
+          if (disposedBridgeProbe) return false
+          bridgeAcl = result
+          bridgeSecurityChecked = true
+          if (!result.ok) logger('warn', `[fang-approver] file bridge disabled: ${result.reason}`)
+          return result.ok === true
+        })
+        .catch((error) => {
+          bridgeAcl = { ok: false, reason: 'bridge-acl-check-failed', error: String(error?.message ?? error) }
+          bridgeSecurityChecked = true
+          return false
+        })
+    }
+    // Synchronous poll contract: only an already-resolved, passing probe opens the bridge.
+    return bridgeSecurityChecked && bridgeAcl?.ok === true
   }
 
   /** id → item（结案后保留一小段用于幂等判定，超过上限再修剪）。 */
@@ -1174,12 +1225,14 @@ export function apply(ctx, config) {
         logger('debug', `[fang-approver] answer poll failed: ${String(e?.message ?? e)}`)
       }
     }, pollMs)
+    timer.unref?.()
     return () => clearInterval(timer)
   })
 
   // 卸载：清定时器，未决请求全部按 timeout / by:'unload' 结算（fail-closed，避免悬挂 Promise）。
   ctx.effect(() => () => {
     disposed = true
+    disposedBridgeProbe = true
     for (const timer of timers) clearTimeout(timer)
     timers.clear()
     for (const item of queue.values()) {

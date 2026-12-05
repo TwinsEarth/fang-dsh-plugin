@@ -17,7 +17,7 @@ dsh plugin --profile web add @twinsearth/fang-dsh-plugin
 
 安装后重启 DSH 宿主，刷新页面即可看到「瓮城」入口。npm 包名：`@twinsearth/fang-dsh-plugin`。
 
-> 当前发布线：**v3.13.0**（2026-12-05，元主/分身 Web 性能与内存优化：进程树单次共享索引、看门狗异步防重入、慢变接口 60 秒慢通道；npm 与 GitHub Release 同步发布）。
+> 当前发布线：**v3.13.1**（2026-12-06，启动路径去同步阻塞：文件桥 ACL 检查与 AI key DPAPI 恢复异步化，新增启动预算门禁；npm 与 GitHub Release 同步发布）。
 > [v3.8.2 数据根迁移](#升级到-v382数据根迁移必读) 与 [安装/升级向导](docs/INSTALL.md)。
 
 > Dsh-瓮城，诞生于一群热爱折腾、也被折腾过无数次的极客之手。

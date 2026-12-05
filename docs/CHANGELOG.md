@@ -1,3 +1,31 @@
+## v3.13.1（2026-12-06）
+**主题：启动路径去同步阻塞 —— 文件桥 ACL 检查与 AI key DPAPI 恢复移出宿主事件循环关键路径**
+
+### 背景
+- 用户报告「元主 Web 启动失败」，红屏 `HARNESS / Failed to load plugins` + `web boot: window.__ModuleLoader__ bootstrap facade is missing`。
+- 隔离 `DSH_HOME` 实测同一套 15-bundle profile：含 fang 3.13.0 启动到 web URL 约 19.1 s，含 3.12.3 约 51.2 s，完全移除 fang 约 17.0 s。**3.13.0 不是回归源**，3.12.3 反而更慢。
+- 根因是宿主启动关键路径上的同步阻塞：同步子进程会冻结 Node 事件循环，期间首页以无注入的裸 HTML 返回，前端即报 facade missing。该红屏文案与放行策略属于 DSH 宿主，插件包无法修改；本版本消除 fang 自身的贡献。
+
+### 变更
+- **文件桥 ACL 检查异步化**：`approver.mjs` 的 `execFileSync('icacls')` 改为 `execFile` + Promise（`probeBridgeAcl`），子进程 `unref`，轮询定时器 `unref`。判定规则（宽主体写授权才拒绝、继承只读条目不判危险）原样保留。
+- **失败关闭（fail-closed）不变**：探测未完成或失败时文件桥保持关闭，`status().bridge.checked` 由异步结果回填；`dispose` 后不再接受桥命令。
+- **AI key 恢复移出 apply**：`decision-center.mjs` 的持久化 key 恢复由 apply 内的同步 `load()` 改为 `setTimeout(0)` 后的 `loadAsync()`；`apply()` 仍为同步，路由与服务注册不再等待 PowerShell。
+- **backend 探测异步 + 缓存**：`ai-secret-store.mjs` 新增 `asyncRunner`、`detectSecretBackendAsync`、`ensureBackendAsync`、`warm()`、`peekCapabilities()`、`loadAsync()`；异步探测结果回填缓存，后续同步 getter / `capabilities()` 不再拉起子进程。
+- **状态接口零探测**：`aiStatus().persistence` 改用 `peekCapabilities()`，探测未完成时如实返回 `{ backend: 'probing', pending: true }`，不为首屏状态接口触发 PowerShell。
+- **无元数据零开销**：未保存过 AI key 的宿主，`loadAsync()` 在缺少元数据文件时直接返回 null，不探测 backend。
+
+### 新增测试
+- `test/boot-budget.test.mjs`：关键函数体内禁止 `spawnSync/execSync/execFileSync`；14 个插件 × 2 角色实测 `apply()` 同步且单个 < 500 ms；AI key 恢复为延迟执行。
+- `test/approver.test.mjs`：默认开启 ACL 检查时 apply 立即返回；探测未完成前桥命令不得执行。
+- `test/ai-secret-store.test.mjs`：`peekCapabilities` 不触发同步探测；`loadAsync` 不使用同步 runner 且结果与 `load()` 一致；无元数据时不探测。
+
+### 边界
+- 只消除 fang 自身在启动路径上的同步阻塞，不承诺宿主整体启动时间；`bootstrap facade is missing` 的彻底治理需要 DSH 宿主在插件图就绪前不放行 index，属上游改动。
+- 不改采样间隔、内存阈值、Safe Mode、鉴权与路由；不修改 DSH 客户端 profile、不热加载、不重启宿主。
+
+---
+
+
 ## v3.13.0（2026-12-05）
 **主题：元主 & 分身 Web 系统性能、内存管理与参数配置优化：进程树单次共享索引、双看门狗异步防重入、慢变接口 60 秒慢通道、面板销毁清理**
 
