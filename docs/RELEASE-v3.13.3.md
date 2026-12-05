@@ -51,7 +51,10 @@ runtime-failed · runtime-spawn-failed: exited
 
 ## 门禁
 
-（preflight 后回填）
+- preflight GREEN（3.13.3）：版本三处一致、许可与分层、`node --check client.js`、crash-safety 10/10、allow-list、main-city source gate **grade=A / blockers=0**。
+- 全量串行回归：**pass 1719 / fail 0 / skipped 3（493.3s）**；e2e 实机（真实 dsh mother + fork）**126/126（35.3s）**。
+- 打包后复验：package smoke、crash-safety、allow-list、main-city package gate 全部 PASS。
+- 产物：`dist/dsh-fang-3.13.3.tgz` —— 988,334 bytes / 214 entries / sha256 `c8396db8e48cce6d6d5e46ad492294f41a90c65bb833dee696c75adab0322afc`。
 
 ## 风险与边界
 
