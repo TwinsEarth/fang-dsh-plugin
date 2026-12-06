@@ -81,6 +81,7 @@ function windowsSystemExe(relative) {
 }
 import { buildJobHostArgs, jobObjectPaths, jobObjectSummary, readJobReady, resolveJobHostPath, JOB_HEARTBEAT_GRACE_MS, JOB_HEARTBEAT_TIMEOUT_MS } from '../lib/job-object.mjs'
 import { DEFAULT_MAX_FORKS, HARD_MAX_FORKS } from '../lib/fork-capacity.mjs'
+import { inspectLauncher, resolveHostDirectLaunch } from '../lib/launcher-probe.mjs'
 
 /** Repository root of this plugin (used as the @twinsearth/fang-dsh-plugin junction source). */
 const FANG_ROOT = (() => {
@@ -297,6 +298,37 @@ export function buildLaunchSpec({ cliPath = '', profile = 'default', port = 0, p
     return { command: process.execPath, args: [entry, ...args], shell: false, windowsHide: true, nodeScript: true }
   }
   return { command: entry, args, shell: false, windowsHide: true, nodeScript: false }
+}
+
+/**
+ * v3.13.4: decide how to launch a fork when the CLI is a Windows shell launcher.
+ *
+ * A shipped `.cmd` can outlive an install rename and keep naming the old host exe
+ * (`DeepSeek Harness.exe` on an install whose binary is `脚手架+.exe`). cmd.exe then exits
+ * 9009 before node runs and every fork dies with 117 bytes of output. Only when the
+ * launcher's target is provably gone do we switch to a shell-free host launch; anything
+ * we cannot judge keeps the original spec untouched.
+ *
+ * @returns {{spec:object, launcher:null|object}} `launcher` is the audit payload.
+ */
+export function planLauncherFallback({ spec, cliPath = '', profile = 'default', port = 0, patchPaths = [], deps = {} } = {}) {
+  const base = spec ?? buildLaunchSpec({ cliPath, profile, port, patchPaths })
+  if (base.shell !== true) return { spec: base, launcher: null }
+  const probe = inspectLauncher(cliPath, deps)
+  if (probe.ok === true) return { spec: base, launcher: null }
+  const direct = resolveHostDirectLaunch({
+    launcherPath: cliPath,
+    entryArgs: probe.entryArgs,
+    args: buildSpawnArgs({ profile, port, patchPaths }),
+    deps,
+  })
+  if (direct.ok === true) {
+    return {
+      spec: direct.spec,
+      launcher: { error: probe.error, launcherTarget: probe.target, hostExe: direct.hostExe, installRoot: direct.installRoot },
+    }
+  }
+  return { spec: base, launcher: { error: probe.error, launcherTarget: probe.target, fallbackError: direct.error } }
 }
 
 /**
@@ -1982,7 +2014,19 @@ function applyForkExperimentalSurface(profileDir, { roots = [], coreScope = DEFA
       // core has no such packages, so it is never applied there.
       const headlessOverlay = coreMode === 'accelerated' ? null : writeHeadlessPickerOverlay(rec.profileDir, { cliPath, coreScope: compatCoreScope })
       if (headlessOverlay) patchPaths.push(headlessOverlay)
-      const spec = buildLaunchSpec({ cliPath, profile, port: expectedPort, patchPaths })
+      // v3.13.4: a shipped `.cmd` launcher can survive an install rename and still name the
+      // old host exe (`DeepSeek Harness.exe` on an install whose binary is `脚手架+.exe`).
+      // cmd.exe then exits 9009 before node runs, and every fork dies with 117 bytes of
+      // output. Probe the launcher's target first; if it is gone, launch the host directly.
+      const planned = planLauncherFallback({
+        spec: buildLaunchSpec({ cliPath, profile, port: expectedPort, patchPaths }),
+        cliPath, profile, port: expectedPort, patchPaths,
+      })
+      const spec = planned.spec
+      if (planned.launcher) {
+        rec.launcher = planned.launcher
+        audit(AUDIT.FORK_LAUNCHER_FALLBACK, { forkId, cliPath: String(cliPath), ...planned.launcher })
+      }
       // P0: Windows Job Object. Never fall back to a bare spawn on win32 when
       // the helper is enabled but unavailable: that would silently drop the
       // kernel-level kill guarantee. The helper owns the job handle and assigns
@@ -2038,7 +2082,7 @@ function applyForkExperimentalSurface(profileDir, { roots = [], coreScope = DEFA
       // JS 入口（加速核 lib/bin.js）用 process.execPath 启动。桌面宿主里 execPath 是 Electron 壳，
       // 子进程环境白名单会丢掉宿主的 ELECTRON_RUN_AS_NODE；不补回时壳把脚本当应用/URL，
       // 立即 exit 0 且无输出 —— 真机表现为“加速核心分身无法启动”。对真 node 无害（会忽略）。
-      if (spec.nodeScript && env.ELECTRON_RUN_AS_NODE !== '1') env.ELECTRON_RUN_AS_NODE = '1'
+      if ((spec.nodeScript || spec.directHost === true) && env.ELECTRON_RUN_AS_NODE !== '1') env.ELECTRON_RUN_AS_NODE = '1'
       let child = null
       try {
         child = spawnProcess(launchCommand, launchArgs, {

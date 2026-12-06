@@ -99,6 +99,7 @@ export const AUDIT = {
   BOOT: 'boot',
   BOOT_VERIFY: 'boot-verify',
   FORK_CREATED: 'fork-created',
+  FORK_LAUNCHER_FALLBACK: 'fork-launcher-fallback',
   FORK_STARTED: 'fork-started',
   FORK_CRASHED: 'fork-crashed',
   FORK_SUPERVISION: 'fork-supervision',
@@ -131,7 +132,7 @@ export const AUDIT = {
   RUNTIME_ERROR: 'runtime-error',
 }
 
-export const FANG_VERSION = '3.13.3'
+export const FANG_VERSION = '3.13.4'
 
 /**
  * @typedef {object} ForkInfo

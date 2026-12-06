@@ -1,3 +1,28 @@
+## v3.13.4（2026-12-06）
+**主题：启动器自愈 —— `.cmd` 目标缺失时校验并回退直连宿主 exe**
+
+### 背景
+- 用户报告「启动元主 Web 失败」：`runtime-spawn-failed: exited (forkId=rt-official-dev, homeDir=D:\ToFuture\FangData\sessions\essence-official-dev\home, profile=essence-runtime) pid=1644 output-bytes=117`（IM2A，安装根 `E:\Weng`）。
+- 现场 `run/fork-startup.log`（262 B）头部即 `# exit code=9009`、`# output-bytes=117 tails=2`，正文只有 cmd 的一句：`'"E:\Weng\resources\runtime\cli\bin\..\..\..\..\DeepSeek Harness.exe"' 不是内部或外部命令…`。
+- 该安装把 Electron 宿主二进制改名为 `脚手架+.exe`（235 MB），而安装自带的 `resources\runtime\cli\bin\dsh.cmd` 仍写死 `DeepSeek Harness.exe`。fang 通过这个 shim 起分身，cmd 在 node 之前就以 9009 退出，分身从未启动；14:00–14:01 连续三次失败同因。
+- 直接执行该 shim 可稳定复现同一句 117 字节输出与退出码 9009；修好 shim 后同一 home/profile 手工起 `dsh web` 页面 200、`__ModuleLoader__` / `__DSH_BOOT__` 齐全。
+
+### 变更
+- **新增 `src/lib/launcher-probe.mjs`**：解析 `.cmd/.bat` 的宿主可执行 token 与入口参数（`--expose-internals <cli.js>`），检查目标是否仍存在；无法解析或读取时不作判断，保持原状（不猜）。
+- **新增 `planLauncherFallback()`**（`src/plugins/forker.mjs`）：仅当 CLI 是 shell 启动器且目标确定缺失时，按安装根（`<root>\resources\runtime\cli\bin\dsh.cmd` 上溯四级）选择宿主 exe（优先 `DeepSeek Harness.exe`，否则取安装根内 ≥20 MB 的最大 exe，跳过 Uninstall/elevate 助手），用启动器自带的入口参数拼出 `shell:false` 的直连 spec；直连时补 `ELECTRON_RUN_AS_NODE=1`。
+- **审计**：新增 `fork-launcher-fallback`（`launcherTarget` / `hostExe` / `installRoot`，或 `fallbackError`），同时写入 fork 记录的 `launcher` 字段。
+- **失败关闭**：安装根或宿主 exe 找不到时不改动原 spec，行为与之前一致，错误仍由既有失败路径落盘。
+
+### 新增测试
+- `test/launcher-probe.test.mjs` 11 条：真实 shim 解析、目标缺失判定、不可判断时不阻塞、宿主 exe 选择（含 20 MB 体积下限）、直连 spec 形状、安装根缺失时失败关闭，以及装配点三条（健康保持 / 缺失回退 / 回退失败保留原 spec）。
+
+### 边界
+- 不改任何客户端 profile、不改 `dsh.cmd` 自身；只在内存里换一种启动方式。
+- 仅 Windows shell 启动器生效；`.exe` / `.mjs` / 加速核路径不变。
+- 端口分配、Job Object 语义、鉴权、路由、退出码语义均不变。
+
+---
+
 ## v3.13.3（2026-12-06）
 **主题：代码级加固与 Bug 修复 —— `modules` 禁用位强制修复（消除 index 裸壳红屏）+ 启动失败必留证据**
 
