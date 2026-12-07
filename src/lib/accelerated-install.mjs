@@ -266,6 +266,35 @@ function pathDirs(env, platform) {
   return String(raw ?? '').split(delimiter).map((item) => item.trim()).filter(Boolean)
 }
 
+/**
+ * v3.13.5：安装子进程必须能找到 node。
+ * 依赖包的生命周期脚本会直接调 `node`（koffi 的 postinstall：`sh -c node ./cnoke.cjs …`），
+ * 而 GUI 启动的宿主 PATH 里常常没有 node；macOS 实测 `sh: node: command not found`、exit 127，
+ * 安装被误判为 install-failed 并把 accel 目录清空。这里返回 npm 调用所用 node 的目录。
+ */
+export function nodeDirForNpm(npm = {}, { platform = process.platform } = {}) {
+  if (!npm || npm.ok === false) return ''
+  const raw = npm.kind === 'node-cli' ? npm.command : (npm.npmPath ?? npm.command)
+  const dir = path.dirname(String(raw ?? '').trim() || '.')
+  if (!dir || dir === '.' || dir === path.sep) return ''
+  const exe = platform === 'win32' ? path.join(dir, 'node.exe') : path.join(dir, 'node')
+  return isFile(exe) ? dir : ''
+}
+
+/** 把 node 目录前置到 PATH（幂等；Windows 兼容已有的 `Path` 键）。 */
+export function withNodeOnPath(env = {}, nodeDir = '', { platform = process.platform } = {}) {
+  const out = { ...env }
+  const dir = String(nodeDir ?? '').trim()
+  if (!dir) return out
+  const delimiter = platform === 'win32' ? ';' : ':'
+  const key = out.PATH === undefined && out.Path !== undefined ? 'Path' : 'PATH'
+  const current = String(out[key] ?? '').split(delimiter).map((item) => item.trim()).filter(Boolean)
+  const same = (a, b) => (platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b)
+  out[key] = [dir, ...current.filter((item) => !same(item, dir))].join(delimiter)
+  if (key !== 'PATH' && out.PATH !== undefined) delete out.PATH
+  return out
+}
+
 function commonNpmPaths({ platform, env, home }) {
   if (platform === 'darwin') {
     return [
@@ -499,11 +528,11 @@ export async function installAcceleratedCore(options = {}) {
     npmBin: npm.command,
     npmArgs: npm.argsPrefix,
   })
-  const childEnv = {
+  const childEnv = withNodeOnPath({
     ...env,
     npm_config_registry: ACCEL_REGISTRY,
     npm_config_replace_registry_host: 'never',
-  }
+  }, nodeDirForNpm(npm, { platform }), { platform })
   const run = await runOnce(spec, { spawnImpl, env: childEnv, shell: npm.shell })
   if (!run.ok) return { ok: false, error: run.error ?? 'install-failed', output: run.output, detail: run.detail, npm: { source: npm.source, command: npm.command } }
   const installed = installedAcceleratedVersion(fangHome)

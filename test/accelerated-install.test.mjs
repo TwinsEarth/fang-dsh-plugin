@@ -19,9 +19,11 @@ import {
   installAcceleratedCore,
   installedAcceleratedVersion,
   isScriptEntry,
+  nodeDirForNpm,
   readAcceleratedState,
   resolveAcceleratedCore,
   resolveNpmInvocation,
+  withNodeOnPath,
   writeAcceleratedState,
 } from '../src/lib/accelerated-install.mjs'
 
@@ -314,3 +316,54 @@ test('acceleratedCoreInfo: same truth as the resolver, plus install metadata', (
   assert.equal(empty.error, 'accelerated-cli-missing')
   assert.ok(Array.isArray(empty.searched))
 })
+
+test('nodeDirForNpm: only returns a directory that really holds the node binary', () => {
+  const nodeDir = path.dirname(process.execPath)
+  assert.equal(nodeDirForNpm({ ok: true, kind: 'node-cli', command: process.execPath }), nodeDir)
+  assert.equal(nodeDirForNpm({ ok: true, kind: 'bin', npmPath: path.join(nodeDir, 'npm.cmd') }), nodeDir)
+  assert.equal(nodeDirForNpm({ ok: false, error: 'npm-not-found' }), '')
+  assert.equal(nodeDirForNpm({ ok: true, kind: 'bin', npmPath: path.join(tmp(), 'npm') }), '')
+})
+
+test('withNodeOnPath: prepends once, keeps the rest of PATH and never mutates the input', () => {
+  const delimiter = process.platform === 'win32' ? ';' : ':'
+  const dir = path.join(tmp(), 'node-bin')
+  const base = { PATH: ['/usr/bin', '/bin'].join(delimiter), KEEP: '1' }
+  const env = withNodeOnPath(base, dir)
+  const parts = env.PATH.split(delimiter)
+  assert.equal(parts[0], dir)
+  assert.deepEqual(parts.slice(1), ['/usr/bin', '/bin'])
+  assert.equal(env.KEEP, '1')
+  assert.deepEqual(base, { PATH: ['/usr/bin', '/bin'].join(delimiter), KEEP: '1' })
+  assert.equal(withNodeOnPath(env, dir).PATH, env.PATH)
+  assert.deepEqual(withNodeOnPath(base, ''), base)
+})
+
+test('installAcceleratedCore: puts the npm node directory on the child PATH (koffi postinstall)', async () => {
+  const root = tmp('fang-accel-path-')
+  const tools = tmp('fang-accel-path-npm-')
+  const npmCli = path.join(tools, 'npm-cli.js')
+  fs.writeFileSync(npmCli, '// fake npm cli\n')
+  let captured = null
+  const result = await installAcceleratedCore({
+    fangHome: root,
+    version: '3.5.0',
+    npmBin: npmCli,
+    env: { PATH: '' },
+    spawnImpl: (command, args, options) => {
+      captured = { command, args, options }
+      fakeInstall(root, '3.5.0')
+      return {
+        stdout: { on: () => {} },
+        stderr: { on: () => {} },
+        once(event, cb) { if (event === 'exit') setTimeout(() => cb(0), 0); return this },
+        kill: () => {},
+      }
+    },
+  })
+  assert.equal(result.ok, true, JSON.stringify(result).slice(0, 1000))
+  assert.equal(captured.command, process.execPath)
+  const first = String(captured.options.env.PATH ?? captured.options.env.Path ?? '').split(path.delimiter)[0]
+  assert.equal(first, path.dirname(process.execPath))
+})
+

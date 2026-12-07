@@ -1,3 +1,27 @@
+## v3.13.5（2026-12-07）
+**主题：加速核安装器给 npm 子进程补 node 的 PATH —— 修掉 `sh: node: command not found`（exit 127）**
+
+### 背景
+- 用户在 macOS 桌面面板点「安装加速核」：19:14:39 开始，19:19:39 面板报 `加速核安装失败 · http-0`，同时 `/fang/api/fork-core` `Failed to fetch`；`<fangHome>/accel` 随后被清空（0 B）。
+- npm 日志给出真实原因：`koffi` 的 postinstall 执行 `sh -c node ./cnoke.cjs -P . -D src/koffi --prebuild --release` → `sh: node: command not found` → `code 127`。
+- 机制：GUI 启动的 DSH 宿主 PATH 里没有 node（该机 fang 是用 Doubao sandbox runtime 的 npm 起的，只把 npm 的 JS 入口交给 `node` 执行），而 `installAcceleratedCore` 的子进程 env 直接 `{...env}` 继承，生命周期脚本里裸调 `node` 必然失败。与 738 MB 体积、与网速都无关（那条链路确实慢，但不是本次失败原因）。
+
+### 变更
+- `src/lib/accelerated-install.mjs` 新增两个导出：
+  - `nodeDirForNpm(npm, { platform })`：给出该 npm 调用所用 node 的目录；只有目录里确实存在 `node` / `node.exe` 才返回，否则空串（不猜）。
+  - `withNodeOnPath(env, nodeDir, { platform })`：把该目录前置到 `PATH`，幂等、不改入参、Windows 兼容已有的 `Path` 键。
+- `installAcceleratedCore()` 的子进程 env 改为 `withNodeOnPath({...env, npm_config_*}, nodeDirForNpm(npm))`；这样 koffi 等依赖的 postinstall 能直接找到 node。
+
+### 新增测试
+- `test/accelerated-install.test.mjs` 增 3 条：`nodeDirForNpm` 只在 node 真实存在时返回目录；`withNodeOnPath` 只前置一次且保留其余 PATH、不改入参；装配点验证 npm 子进程 env 的第一段 PATH 就是 npm 所用 node 的目录。该文件 18/18 通过。
+
+### 边界
+- 不改 npm 解析顺序、registry 隔离（仍强制 `registry.npmjs.org` + `replace-registry-host=never`）与体积门禁。
+- 不改变安装失败时的清理行为；本次仍会在失败时清空 `accel`，但现在失败原因会是真实的那一个。
+- 未处理「600 s 安装超时」与慢链路问题；738 MB 在本机实测 8 分钟约 921 MB，超时仍是合理风险，后续单独评估。
+
+---
+
 ## v3.13.4（2026-12-06）
 **主题：启动器自愈 —— `.cmd` 目标缺失时校验并回退直连宿主 exe**
 
