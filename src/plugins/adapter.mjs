@@ -1384,6 +1384,9 @@ export function apply(ctx, config) {
   }
 
   const registerRoutes = (webServer) => {
+    // v3.13.6：DSH 0.3.x 起 WebRoute.auth 默认 'required'（除 DSH Web cookie 外一律 401）。
+    // 瓮城自己的 checkRequestAuth 仍负责 Host/Origin/Sec-Fetch-Site/CSRF 与 token 校验；
+    // 这里声明 anonymous 只是把 DSH 宿主的 cookie 闸门让开（DSH 仍检查连接来源）。
     // v3.1.14：浏览器无法持有 adapter Bearer token；身份探测必须是公开只读路由。
     // 服务端仍只监听 loopback；v3.9.9 起公开路由也必须过 Host/Origin/Sec-Fetch-Site
     // 同一套边界（之前 identity/client-report 完全绕过 checkRequestAuth，属于权限面缺口）。
@@ -1391,6 +1394,7 @@ export function apply(ctx, config) {
       kind: 'exact',
       path: `${prefix}${ADAPTER_ROUTE.IDENTITY}`,
       method: 'GET',
+      auth: 'anonymous',
       handler: (req, res) => {
         const decision = checkRequestAuth(req, { token: adapterToken, publicRoute: true })
         if (!decision.ok) return json(res, decision.status, { ...authErrorBody(decision), path: `${prefix}${ADAPTER_ROUTE.IDENTITY}` })
@@ -1403,6 +1407,7 @@ export function apply(ctx, config) {
       kind: 'exact',
       path: `${prefix}${ADAPTER_ROUTE.CLIENT_REPORT}`,
       method: 'POST',
+      auth: 'anonymous',
       handler: (req, res) => {
         const decision = checkRequestAuth(req, { token: adapterToken, publicRoute: true })
         if (!decision.ok) return json(res, decision.status, { ...authErrorBody(decision), path: `${prefix}${ADAPTER_ROUTE.CLIENT_REPORT}` })
@@ -1423,6 +1428,7 @@ export function apply(ctx, config) {
       kind: 'exact',
       path: `${prefix}/api/health`,
       method: 'GET',
+      auth: 'anonymous',
       handler: (req, res) => {
         // 公开只读，但仍保留 loopback Host / Origin / Sec-Fetch-Site 校验。
         const decision = checkRequestAuth(req, { token: adapterToken, publicRoute: true })
@@ -1438,6 +1444,7 @@ export function apply(ctx, config) {
         kind: 'exact',
         path: routePath,
         method,
+        auth: 'anonymous',
         handler: async (req, res) => {
           const actual = String(req?.method ?? 'GET').toUpperCase()
           // Same perimeter as /fang/api/*: loopback Host, Origin/Sec-Fetch-Site,

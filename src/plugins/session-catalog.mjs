@@ -783,6 +783,7 @@ export function apply(ctx, config) {
         kind: 'exact',
         path: routePath,
         method,
+        auth: 'anonymous',
         handler: async (req, res) => {
           // Auth before method: a token-less POST must be 401, not 405 (fail-closed).
           const decision = authGuard.check(req)

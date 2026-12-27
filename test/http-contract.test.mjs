@@ -61,6 +61,9 @@ for (const [label, plugin, routePath] of [
 ]) {
   test(`${label}: HTTP route uses the shared Host/Origin/token gate`, () => withHome(async () => {
     const { ctx, ws } = applyPlugin(plugin)
+    for (const route of ws.routes) {
+      assert.equal(route.auth, 'anonymous', `${label}: DSH 0.3.x WebRoute.auth 默认 required 会 401；须声明 anonymous 并继续由 authGuard 鉴权`)
+    }
     if (label === 'session-bridge') {
       const shared = ws.routes.filter((r) => r.path === '/fang/api/bridge/sessions')
       assert.equal(shared.length, 1, 'GET+POST /bridge/sessions must share one path registration')

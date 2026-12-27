@@ -790,3 +790,24 @@ client half 不加载，侧栏与主面板整体不出现（见 `docs/CHANGELOG.
 
 **教训**：在 Windows 上调用系统工具不能假设 PATH 完整；测试清理必须放在 `finally`，否则失败会伪装成挂起。
 
+
+## EB-43 · 2026-12-27 · DSH 0.3.x Web cookie 鉴权让瓮城 node 链路全 401：打开分身 `fork-adapter-unavailable` / 「前端不可用」（红色）
+
+**现象**：用户升级到 DSH 3.3.2（内置 `@deepseek-ai/dsh` 0.3.0-rc.5）后，瓮城 3.13.5 弹两条错：`即时提醒打开分身失败：fork-adapter-unavailable`、`前端不可用：task_my5usbg0rvdk`。分身进程仍在监听（127.0.0.1:18000），但母体侧握手/健康探针全 401。
+
+**根因**：DSH 0.2.2-rc.5 → 0.3.0-alpha.1 新增 `dsh-host-authentication-token` + `dsh-client-remote-connection`，`WebRoute.auth` 默认 `'required'`（要求 DSH Web cookie，`?token=` 只用于 `GET /` 换 cookie）；瓮城 3.13.5 发布早于 0.3.0，其 node 侧客户端（`remote.mjs` 只带 adapter Bearer；`probeForkHealth` 不带凭证；`decision-outbox`/`decision-center` 只带 `x-fang-auth`；orchestrator flush 只带 Bearer）都不带 DSH Web cookie，分身子进程也拿不到母体 launch token，于是 adapter-handshake、fork-health、decisions 等 /fang 路由在 DSH 0.3.x 被宿主在 routing 阶段直接 401（纯文本 `unauthorized`，还没进瓮城 `checkRequestAuth`）。
+
+**证据**：
+- MacBook Air `~/.Scaffold/fang/desktop/audit.jsonl`：`task_my5usbg0rvdk` 4 次 `adapter-handshake` 全 `ok:false http-401`；`fork-open-health-refused` 记录 `fork-adapter-unavailable: http-401` + `fork-health-endpoint-unavailable: http-401`；`tasks.json` 中任务 `adapter: { ok:false, error:'http-401' }`。
+- curl 实测：无 cookie `GET /fang/api/health` → 401 `unauthorized`；`GET /?token=<web token>` → 303 + `Set-Cookie: dsh-auth-*`，带该 cookie → `/fang/api/health` 200 且 `adapter:{ok:true}`；带 cookie + `Authorization: Bearer <DSH_ADAPTER_TOKEN>` → `/fang/adapter/hello` 200。
+- DSH 0.3.0-rc.5 源码：`WebAuthenticationRule = 'anonymous' | 'required' | 'deny'`，`authPolicy()` 缺省 `'required'`；`dsh-client-connection` 的 `webserver/authorize` 先 `isTrustedApiRequest()`（loopback/trusted Host、非 cross-site、Origin 同 authority），`policy === 'anonymous'` 才直接 allow。
+
+**防线**：
+1. 瓮城所有 `webServer.register(...)` 路由统一声明 `auth: 'anonymous'`（`adapter.mjs` 4、`orchestrator.mjs` 3、`session-bridge.mjs` 2、`session-router.mjs` 1、`session-sync.mjs` 1、`session-catalog.mjs` 1），把准入交回瓮城自己的 `checkRequestAuth`/`authGuard`（Host/Origin/Sec-Fetch-Site/CSRF/token）；DSH 层仍做连接来源检查，不放开浏览器跨站。
+2. 回归测试强制断言：`test/helpers.mjs` 的 webServer 桩记录 `auth`，adapter / http-contract / session-catalog / orchestrator 测试逐条断言 `route.auth === 'anonymous'`；同时保留无 token → 401 的断言，防止变成真实裸奔。
+3. 每次 DSH 大版本升级先核对 `WebRoute.auth` / `webserver/authorize` 契约；凡是「宿主先 401、瓮城代码没跑到」的报错要先怀疑宿主默认鉴权。
+4. 修好后用真实 DSH 0.3.0-rc.5 宿主验证 /fang 路由无 cookie 可被瓮城 token 放行、无 token 仍 401。
+
+**状态**：v3.13.6 修复中（方法 1：路由声明 anonymous）。
+
+**教训**：插件把鉴权做在宿主路由「之后」时，宿主的默认鉴权策略升级会把整条插件路由链挡在门外；对宿主契约新增字段（auth）不能只做「旧宿主可忽略」，还要确认新宿主「默认值是否拦我们」。

@@ -75,7 +75,7 @@ export function makeWebServerStub() {
   return {
     routes,
     register(spec) {
-      const entry = { kind: spec?.kind, path: spec?.path, method: spec?.method ?? '', handler: spec?.handler }
+      const entry = { kind: spec?.kind, path: spec?.path, method: spec?.method ?? '', auth: spec?.auth, handler: spec?.handler }
       routes.push(entry)
       return () => {
         const i = routes.indexOf(entry)

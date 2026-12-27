@@ -468,6 +468,7 @@ test('HTTP: 3 条 exact 路由 + 自定义 prefix', () => {
     ])
     assert.deepEqual(service.routes, ws.paths())
     for (const route of ws.routes) assert.equal(route.kind, 'exact')
+    for (const route of ws.routes) assert.equal(route.auth, 'anonymous', 'v3.13.6: DSH 0.3.x cookie 闸门前声明 anonymous，authGuard 仍鉴权')
     ctx.dispose()
 
     const custom = applyCatalog({ home, config: { prefix: '/x/' } })

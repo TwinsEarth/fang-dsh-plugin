@@ -259,6 +259,7 @@ test('fork 角色: 服务/路由/形状符合 CONTRACTS-V2 §5.1', () => {
   ], '15 条路由 = identity + client-report + fork 健康探针 + v2 五条 + activity + flush-session + v3 五条，顺序与注册顺序一致')
   assert.deepEqual(service.routes, ws.paths(), 'service.routes 暴露已注册路径（测试用）')
   for (const route of ws.routes) assert.equal(route.kind, 'exact')
+  for (const route of ws.routes) assert.equal(route.auth, 'anonymous', 'v3.13.6: DSH 0.3.x cookie 闸门前必须声明 anonymous，瓮城自己 checkRequestAuth 仍鉴权')
 
   assert.equal(adapterModule.name, 'fang-adapter')
   assert.ok(Array.isArray(adapterModule.inject))

@@ -97,6 +97,7 @@ export function apply(ctx, config) {
       kind: 'exact',
       path: `${prefix}/api/route`,
       method: 'GET',
+      auth: 'anonymous',
       handler: async (req, res) => {
         const decision = authGuard.check(req)
         if (!decision.ok) {

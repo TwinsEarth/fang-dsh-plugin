@@ -1,3 +1,29 @@
+## v3.13.6（2026-12-27）
+**主题：DSH 0.3.x Web 鉴权兼容 —— 瓮城全部 Web 路由声明 `auth: 'anonymous'`（修打开分身 401 / `fork-adapter-unavailable` / 「前端不可用」）**
+
+### 背景
+- 用户 2026-12-27 晚在 DSH 3.3.2（内置 `@deepseek-ai/dsh` 0.3.0-rc.5）报两条错：`即时提醒打开分身失败：fork-adapter-unavailable` 与 `前端不可用：task_my5usbg0rvdk`。
+- MacBook Air 现场 `~/.Scaffold/fang/desktop/audit.jsonl`：任务 `task_my5usbg0rvdk` 的 4 次 `adapter-handshake` 全为 `ok:false http-401`；`fork-open-health-refused` 为 `fork-adapter-unavailable: http-401` + `fork-health-endpoint-unavailable: http-401`；分身子进程（pid 63443，127.0.0.1:18000）仍在监听。curl 实测：不带 DSH cookie 访问 `/fang/api/health` → 401 纯文本 `unauthorized`（DSH 核心拦截，尚未进瓮城）；`GET /?token=<web token>` 换到 `dsh-auth-*` cookie 后 `/fang/api/health` → 200；带 cookie + `Authorization: Bearer <DSH_ADAPTER_TOKEN>` 调 `/fang/adapter/hello` → 200。
+- 根因（版本断层）：DSH 0.2.2-rc.5 → 0.3.0-alpha.1 新增 `dsh-host-authentication-token` + `dsh-client-remote-connection`，`WebRoute.auth` 默认 `'required'`（需 DSH Web cookie；`?token=` 只用于 `GET /` 换 cookie）；瓮城 3.13.5 发布于 0.3.0 之前，node 侧客户端（adapter 握手、fork-health 探针、decision-outbox/center、orchestrator flush）只带 adapter Bearer 或 `x-fang-auth`，分身更拿不到母体的 DSH web launch token，于是这些链路在 0.3.x 全部 401。
+
+### 变更
+- 按用户选定的方法 1（瓮城路由向 DSH 声明 `auth: 'anonymous'`，继续由瓮城自己的 token 守卫鉴权），给所有 `webServer.register(...)` 路由补 `auth: 'anonymous'`：
+  - `src/plugins/adapter.mjs` 4 处（identity、client-report、`/fang/api/health`、adapter `route()` helper 覆盖全部 `/fang/adapter/*`）。
+  - `src/plugins/orchestrator.mjs` 3 处（`route()`、`routeMethods()`、`/fang/api` 前缀兜底）。
+  - `src/plugins/session-bridge.mjs` 2 处（`route()`、`routeMethods()`）、`src/plugins/session-router.mjs` 1 处、`src/plugins/session-sync.mjs` 1 处、`src/plugins/session-catalog.mjs` 1 处。
+- 瓮城鉴权不放松：各路由的 `checkRequestAuth` / `authGuard`（Host / Origin / Sec-Fetch-Site / CSRF / token）原样保留；DSH connection 层对 `anonymous` 依然执行 `isTrustedApiRequest`（loopback/trusted Host、非 cross-site、Origin 同 authority）。
+- 版本钉：`package.json`、`package-lock.json`（2 处）、`src/kernel/types.mjs`、`test/kernel.test.mjs`、`test/plugins-shape.test.mjs`、`test/role-extensions.test.mjs`、`README.md`。
+
+### 新增测试
+- `test/helpers.mjs` 的 `makeWebServerStub` 记录 `auth` 字段；`test/adapter.test.mjs`、`test/http-contract.test.mjs`、`test/session-catalog.test.mjs`、`test/orchestrator.test.mjs` 分别断言每条已注册的瓮城路由 `auth === 'anonymous'`（同时保留原有「无 token → 401」「坏 Host → 403」断言）。
+
+### 边界
+- 不改 DSH 宿主源码、配置或 profile；`auth` 字段在 DSH 0.2.x 的 `WebRoute` 上会被忽略，旧宿主行为不变。
+- 不放宽瓮城自身鉴权：匿名只是让开 DSH cookie 闸门，无 token 的请求仍由瓮城返回 401（fail-closed）。
+- 不做「客户端接 DSH cookie」的方法 2（需改 remote/fork-health/decision-outbox 等多条链路，且分身→母体缺少母体 launch token 不可行）。
+
+---
+
 ## v3.13.5（2026-12-07）
 **主题：加速核安装器给 npm 子进程补 node 的 PATH —— 修掉 `sh: node: command not found`（exit 127）**
 

@@ -7607,10 +7607,14 @@ export function apply(ctx, config) {
         })
         return true
       }
+      // v3.13.6：DSH 0.3.x 起 WebRoute.auth 默认 'required'（要求 DSH Web cookie）；
+      // 瓮城所有路由都用自己的 checkRequestAuth（Host/Origin/Sec-Fetch-Site/CSRF + token）
+      // 鉴权，所以声明 anonymous 只让开 DSH cookie 闸门，DSH 仍做连接来源检查。
       const route = (method, pathname, handler, routeOptions) => webServer.register({
         kind: 'exact',
         path: pathname,
         method,
+        auth: 'anonymous',
         handler: async (req, res) => {
           try { res.setHeader?.('x-fang-instance', instanceId) } catch { /* fake res */ }
           // v3.0.5/B1：loopback Host + Origin/CSRF + 安装 token（fail-closed）。
@@ -7650,6 +7654,7 @@ export function apply(ctx, config) {
         kind: 'exact',
         path: pathname,
         method: Object.keys(handlers).join(','),
+        auth: 'anonymous',
         handler: async (req, res) => {
           try { res.setHeader?.('x-fang-instance', instanceId) } catch { /* fake res */ }
           const decision = checkRequestAuth(req, {
@@ -9103,7 +9108,9 @@ export function apply(ctx, config) {
 
       webServer.register({
         kind: 'prefix',
-        path: `${prefix}/api`,        handler: async (req, res) => {
+        path: `${prefix}/api`,
+        auth: 'anonymous',
+        handler: async (req, res) => {
           try { res.setHeader?.('x-fang-instance', instanceId) } catch { /* fake res */ }
           const decision = checkRequestAuth(req, {
             token: authToken,

@@ -234,6 +234,23 @@ test('orchestrator: registers service; status exposes tasks, forks compat, comme
   cleanup(ctx, dataRoot)
 })
 
+test('orchestrator: every /fang route declares auth:anonymous for the DSH 0.3.x cookie gate', async () => {
+  const webServer = makeWebServerStub()
+  const { ctx, dataRoot } = await boot({
+    extraServices: { webServer },
+    config: { routes: { enabled: true, prefix: '/fang' } },
+  })
+  try {
+    assert.ok(webServer.routes.length >= 3, 'exact routes + /fang/api prefix catch-all must register')
+    for (const route of webServer.routes) {
+      assert.equal(route.auth, 'anonymous', `${route.kind} ${route.path} must declare auth:anonymous (own checkRequestAuth still guards it)`)
+    }
+    assert.ok(webServer.routes.some((r) => r.kind === 'prefix' && r.path === '/fang/api'), 'prefix catch-all is registered')
+  } finally {
+    cleanup(ctx, dataRoot)
+  }
+})
+
 /** Read-only restart-guard stub used by the status/route contract tests. */
 function makeRestartGuardStub(overrides = {}) {
   return {
