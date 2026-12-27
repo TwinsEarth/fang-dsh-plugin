@@ -36,9 +36,11 @@
 - main-city `source` 门禁（vm）：`GREEN main-city gate source blockers=0 warnings=0 grade=A`。
 - 构建（vm）：`node tools/release/build.mjs --skip-preflight` → package smoke / crash-safety / allow-list / main-city package 四项 PASS，产出 `dist/dsh-fang-3.13.7.tgz`（993,490 B，215 entries，sha256 `1978a81c1f424fb6dc28315524da7d223fd4809758b05940c585ecea5ff42ac6`）。
 
-## 三方发布记录
+## 三方发布记录（2026-12-27/28 UTC）
 
-待发布后回填。
+- **GitHub Release / tag**：✅ `v3.13.7` annotated tag（commit `edf2aa2e67e25688a61abbc33d096469a65ba665`，分支 `reconcile/v3.12.3-main`）；Release `https://github.com/TwinsEarth/fang-dsh-plugin/releases/tag/v3.13.7`，资产 `dsh-fang-3.13.7.tgz`（993,490 B）+ `dsh-fang-3.13.7.tgz.sha256`；下载 Release 资产复核 sha256 = `1978a81c1f424fb6dc28315524da7d223fd4809758b05940c585ecea5ff42ac6`，与本地构建字节一致。`release.yml` 的 Windows self-hosted runner 历史离线失败同 v3.13.x，不影响手工 Release。
+- **GitHub Packages**：✅ Release published 事件自动触发 `publish-github-packages.yml`（run `52188277140`，ubuntu-latest / Node 24）success，日志 `+ @twinsearth/fang-dsh-plugin@3.13.7`（`Publishing to https://npm.pkg.github.com/ with tag latest and public access`，shasum `f3adad59134433e96cf58e5bc6fe1ba76563cc4a`）。
+- **npm（registry.npmjs.org）**：❌ 未发布 — 用户此前提供的 npm token 对 `GET /-/whoami` 返回 HTTP 401（gist `5007a400780393e244f492b8d168e3e5` 中 token 同样 401；仓库 GitHub secret `NPM_TOKEN` 仍为 2026-11-04 初始值）。`publish-npm.mjs` 过 publish 门禁后 PUT 返回 HTTP 404 `{"error":"Not found"}`（与 v3.13.6 旧 token 失败现象一致）。需用户提供新的 npm Automation/Granular token 后续发。
 
 ## 边界
 
