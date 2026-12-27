@@ -43,9 +43,11 @@ DSH 3.3.2（内置 `@deepseek-ai/dsh` 0.3.0-rc.5）下，用户升级瓮城 3.13
 - 构建（vm）：`node tools/release/build.mjs --skip-preflight` → 四项内置校验 PASS（package smoke / crash-safety packaged / allow-list package / main-city package）。Linux 下跳过内嵌 preflight 的原因见 AUDIT；manifest 如实记 `preflight.skipped=true`。
 - 产物：`dist/dsh-fang-3.13.6.tgz` 993,059 B、215 entries、sha256 `fb532b1d00a8dcf58b38c8afebe06fc65052c631db7e4f1c74b48671f0d60632`。
 
-## 三方发布记录
+## 三方发布记录（2026-12-27，UTC 15:08–15:10）
 
-待回填（npm / GitHub Release / GitHub Packages）。
+- **GitHub Release / tag**：✅ `v3.13.6`（annotated tag `2329debe…` → commit `eb75979`，`reconcile/v3.12.3-main`）；Release `https://github.com/TwinsEarth/fang-dsh-plugin/releases/tag/v3.13.6`，资产 `dsh-fang-3.13.6.tgz`（993,059 B）+ `dsh-fang-3.13.6.tgz.sha256`。同 tag 触发的 `release.yml` 与此前 v3.13.x 一样在 guard/build（Windows self-hosted runner 离线）失败，不影响手工 Release。
+- **GitHub Packages**：✅ 由 Release published 事件自动触发的 `publish-github-packages.yml`（run 52127812084，ubuntu-latest，Node 24）success，日志 `+ @twinsearth/fang-dsh-plugin@3.13.6`（`Publishing to https://npm.pkg.github.com/ with tag latest and public access`，215 files，shasum `c269628041119c1f5e178ef700a1394530638786`）。
+- **npm（registry.npmjs.org）**：⛔ 未发布 — 仓库 secret `NPM_TOKEN` 已失效（2026-12-27 实测 `GET /-/whoami` → HTTP 401；`publish-npm.mjs` PUT → HTTP 404 `{"error":"Not found"}`；临时 workflow run 52126850094）。四个执行环境（云主机 vm / MacMini / MacBook Air / IM2A）均无有效 npm 凭据（MacMini `~/.npmrc` token 同样 401）。另尝试 npm Trusted Publishing（GitHub OIDC，`id-token: write`，npm 11.21.3，临时 workflow run 52127903927）→ `ENEEDAUTH`（该包未在 npmjs.com 配置 Trusted Publisher）。待用户提供有效 npm Automation/Granular token（更新仓库 secret `NPM_TOKEN`，或落到本机/环境供 `publish-npm.mjs` 使用）后补发；本地 `dist/dsh-fang-3.13.6.tgz` 与 Release 资产字节一致（sha256 `fb532b1d…0632`），补发时可直接上传该文件。两次临时 workflow 分支均已删除。
 
 ## 边界
 
