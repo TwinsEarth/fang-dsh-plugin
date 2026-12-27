@@ -346,6 +346,26 @@ export function buildManagedBrowserArgs({ url, profileDir, port, logFile, crashD
   ]
 }
 
+/**
+ * Build the environment for the managed browser process.
+ *
+ * Windows injects `__COMPAT_LAYER` (commonly `DetectorsAppHealth`) into many
+ * desktop processes. Inheriting it makes msedge spawn a replacement browser
+ * process and exit 0 immediately; the Job Object then closes and kills the
+ * replacement before it initializes the profile or exposes CDP. The managed
+ * browser runs with explicit flags and never needs the host's compatibility
+ * shims, so drop this variable before spawning the helper or browser.
+ */
+export function buildManagedBrowserEnv(env = process.env) {
+  const clean = {}
+  for (const [key, value] of Object.entries(env ?? {})) {
+    if (value === undefined) continue
+    if (key.toLowerCase() === '__compat_layer') continue
+    clean[key] = value
+  }
+  return clean
+}
+
 /** Launch an isolated app window and wait for its CDP endpoint. */
 export async function launchManagedBrowser({ exe, url, profileDir, logDir, port, extraArgs = [], onExit = null, jobObject = null, priorityClass = 'BelowNormal' }) {
   if (!exe || !fs.existsSync(exe)) return { ok: false, error: 'browser-unavailable' }
@@ -384,11 +404,12 @@ export async function launchManagedBrowser({ exe, url, profileDir, logDir, port,
       totalMemoryMb: jobObject.totalMemoryMB,
     })
   }
+  const browserEnv = buildManagedBrowserEnv(process.env)
   let child
   try {
     child = useJob
-      ? spawn(helperPath, helperArgs, { detached: false, stdio: 'ignore', windowsHide: true })
-      : spawn(exe, args, { detached: false, stdio: 'ignore', windowsHide: false })
+      ? spawn(helperPath, helperArgs, { detached: false, stdio: 'ignore', windowsHide: true, env: browserEnv })
+      : spawn(exe, args, { detached: false, stdio: 'ignore', windowsHide: false, env: browserEnv })
   } catch (error) {
     return { ok: false, error: 'browser-spawn-failed', detail: String(error?.message ?? error) }
   }

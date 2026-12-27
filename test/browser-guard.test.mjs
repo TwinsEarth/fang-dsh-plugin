@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { PROCESS_PRIORITY_CLASSES, buildPriorityTreeScript, findBrowserPath, flushManagedBrowser, freePort, isLoweredPriorityClass, isPidAlive, lowerProcessPriority, normalizePriorityClass, sampleManagedBrowser, setManagedBrowserLifecycle, summarizePriorityRows } from '../src/lib/browser-guard.mjs'
+import { PROCESS_PRIORITY_CLASSES, buildManagedBrowserEnv, buildPriorityTreeScript, findBrowserPath, flushManagedBrowser, freePort, isLoweredPriorityClass, isPidAlive, lowerProcessPriority, normalizePriorityClass, sampleManagedBrowser, setManagedBrowserLifecycle, summarizePriorityRows } from '../src/lib/browser-guard.mjs'
 
 const orchestrator = fs.readFileSync(new URL('../src/plugins/orchestrator.mjs', import.meta.url), 'utf8')
 
@@ -126,4 +126,14 @@ test('managed browser helpers keep the existing empty-page result when CDP retur
   assert.equal((await sampleManagedBrowser(19222)).error, 'browser-cdp-no-page')
   assert.equal((await flushManagedBrowser(19222)).error, 'no-page')
   assert.equal((await setManagedBrowserLifecycle(19222, 'active')).error, 'no-page')
+})
+
+
+test('browser env strips Windows __COMPAT_LAYER so msedge cannot relaunch and lose its job', () => {
+  const source = { PATH: 'C:/Windows', __COMPAT_LAYER: 'DetectorsAppHealth', TEMP: 'E:/tmp', __compat_layer: 'RunAsAdmin' }
+  const env = buildManagedBrowserEnv(source)
+  assert.equal(Object.keys(env).some((key) => key.toLowerCase() === '__compat_layer'), false)
+  assert.equal(env.PATH, 'C:/Windows')
+  assert.equal(env.TEMP, 'E:/tmp')
+  assert.equal(source.__COMPAT_LAYER, 'DetectorsAppHealth', 'must not mutate the host environment')
 })

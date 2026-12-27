@@ -202,7 +202,7 @@ export function parseYamlSubset(text) {
         }
         continue
       }
-      const inlineKey = /^([A-Za-z0-9_$.-]+):(?:\s|$)/.exec(rest)
+      const inlineKey = /^([A-Za-z0-9_$.:-]+):(?:\s|$)/.exec(rest)
       if (inlineKey !== null) {
         const virtualIndent = indent + 2
         const key = inlineKey[1]
@@ -226,7 +226,7 @@ export function parseYamlSubset(text) {
         index += 1
         while (index < tokens.length && tokens[index].indent === virtualIndent && !isSequenceLine(tokens[index])) {
           const line = tokens[index]
-          const match = /^([A-Za-z0-9_$.-]+):(?:\s*(.*))?$/.exec(line.content)
+          const match = /^([A-Za-z0-9_$.:-]+):(?:\s*(.*))?$/.exec(line.content)
           if (match === null) {
             errors.push(`line ${line.line}: expected "key: value" inside sequence item`)
             index += 1
@@ -262,7 +262,7 @@ export function parseYamlSubset(text) {
   // v3.1.31：折行纯量（plain scalar continuation）。
   // DSH 会把超长 description 折成多行，续行缩进更深、且既不是 "key:" 也不是 "- item"。
   // 结构行（映射键/序列项）一律不吸收，避免吞掉兄弟节点。
-  const KEY_LINE = /^[A-Za-z0-9_$.-]+:(?:\s|$)/
+  const KEY_LINE = /^[A-Za-z0-9_$.:-]+:(?:\s|$)/
   const isStructural = (token) => isSequenceLine(token) || KEY_LINE.test(token.content)
   const foldContinuations = (valueToken, startIndex, parentIndent) => {
     const parts = []
@@ -285,7 +285,7 @@ export function parseYamlSubset(text) {
     while (index < tokens.length) {
       const token = tokens[index]
       if (token.indent !== indent || isSequenceLine(token)) break
-      const match = /^([A-Za-z0-9_$.-]+):(?:\s*(.*))?$/.exec(token.content)
+      const match = /^([A-Za-z0-9_$.:-]+):(?:\s*(.*))?$/.exec(token.content)
       if (match === null) {
         errors.push(`line ${token.line}: expected "key: value" or "- item"`)
         index += 1

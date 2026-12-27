@@ -811,3 +811,42 @@ client half 不加载，侧栏与主面板整体不出现（见 `docs/CHANGELOG.
 **状态**：v3.13.6 修复中（方法 1：路由声明 anonymous）。
 
 **教训**：插件把鉴权做在宿主路由「之后」时，宿主的默认鉴权策略升级会把整条插件路由链挡在门外；对宿主契约新增字段（auth）不能只做「旧宿主可忽略」，还要确认新宿主「默认值是否拦我们」。
+
+## EB-44 · 2026-12-28 · 自写 YAML 子集把带冒号键误拆，母体补丁解析失败并连带打挂元主（红色）
+
+**现象**：升级到 v3.13.6 后，TOFUTURE 上生成元主报 `从母体生成元主失败：母体 profile 不可读或补丁解析失败（capture: mother patch parse failed: line 92: unexpected indentation / content）`；同时界面报 `元主合并冲突：all · system · EssenceManager · orchestrator · essence=all; conflicts=2`。
+
+**根因**：母体 `cordis.patch.yml` 中 dsh-mnemon 配置使用合法 YAML 纯量键（冒号后没有空格）：`include:mnemon-source-mneko:`、`include:mnemon-strategy-auto-capture:` 等。`parseYamlSubset` 的键字符集只有 `[A-Za-z0-9_$.-]+`，把 `include:mnemon-source-mneko:` 误拆成键 `include` + 值 `mnemon-source-mneko:`，随后下一行 `config: {}` 缩进比当前 mapping 深却无法归入，解析器把它留成 leftover，报 `line 92: unexpected indentation / content`。母体 profile 的镜像副本同源，所以 `captureFromProfile` 与官方元主 `recompute` 同时失败。
+
+**证据**：
+- `%USERPROFILE%\.dsh\profiles\desktop\cordis.patch.yml` L91–L96 为 `include:mnemon-*:` 键，L92 为 `config: {}`；`D:\ToFuture\FangData\essence\essence-official-dev\conflicts.json` 记录 `patch 解析错误：line 92: unexpected indentation / content`，meta 为 `conflicted`。
+- 临时副本应用修复后，对真实母体文件调用 `parsePatchEntries`：`errors=0 entries=20`。
+
+**防线**：
+1. `src/lib/rule-registry.mjs` 的 mapping/sequence/KEY_LINE 键正则统一允许键内冒号（`[A-Za-z0-9_$.:-]+`），同时保持「分隔冒号后是空白或行尾」的 YAML 纯量键规则；`key:value` 这类旧兼容形态不变。
+2. 新增 `test/yaml-folded-scalar.test.mjs` 两条回归：`include:mnemon-*:` 嵌套配置可解析、URL/带冒号值仍按首个分隔冒号切分。
+3. 后续母体 profile 出现新 YAML 形态时，先用真实 `cordis.patch.yml` 过 `parsePatchEntries`（errors=0），再谈 capture/recompute。
+
+**状态**：v3.13.7 已修复并三方发布，待用户升级后现场重试生成/重算恢复；未改 TOFUTURE 现有 profile。
+
+**教训**：只覆盖 `[A-Za-z0-9_$.-]+` 的 YAML key 正则不是 YAML；冒号后无空格时冒号属于键本身，必须按“最后一个合法分隔冒号”切。
+
+## EB-45 · 2026-12-28 · `__COMPAT_LAYER` 让 msedge 自重启，Job Object 把真浏览器杀掉（`browser-cdp-timeout`）
+
+**现象**：点击打开分身失败，报 `bad · 分身未能打开 · 托管浏览器启动后没有暴露 CDP 端点，已拒绝打开；请检查浏览器进程与端口。`；`audit.jsonl` 记录 `fork-browser-exit` 为 `exitCode:0 exitKind:normal`，`fork-browser-launch-failed` 为 `browser-cdp-timeout`，任务 `browser-profile` 无任何本次写入、`browser-logs` 无本次日志。
+
+**根因**：DSH 主进程环境继承了 Windows 注入的 `__COMPAT_LAYER=DetectorsAppHealth`。在该兼容层下，`msedge.exe --app=... --user-data-dir=... --remote-debugging-port=...` 的初始进程会拉起真正的浏览器子进程后立刻以 0 退出；瓮城 `fang-job-host.exe` 在初始进程退出时关闭 Job handle，`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 随即把同一个 Job 里刚拉起的真正浏览器进程一起杀掉，因此 profile 未初始化、端口未监听，`launchManagedBrowser` 等到 `browser-cdp-timeout`。
+
+**证据**：
+- TOFUTURE DSH 主进程（pid 4500）PEB 环境变量只读检查：`__COMPAT_LAYER=DetectorsAppHealth`。
+- 复现：带该变量直接启动 `msedge.exe`，初始 pid 退出码 0，子进程（同命令行）继续监听 CDP；带该变量经 `fang-job-host.exe` 启动，helper 日志 `child exited: 0`，无 CDP、profile 0 项、无 browser 日志；用原 `launchManagedBrowser` 在带该变量环境下复现得到 `ok:false error:browser-cdp-timeout`，`ONEXIT code:0 kind:normal`。
+- 修复后临时副本在带同一变量环境下运行 `launchManagedBrowser`：`ok:true pid=...`，`GET /json/version` 返回 200，profile 生成 57 项。
+
+**防线**：
+1. `src/lib/browser-guard.mjs` 新增 `buildManagedBrowserEnv()`：spawn `fang-job-host.exe` 或直启浏览器时删除宿主环境里的 `__COMPAT_LAYER`（大小写不敏感），托管浏览器不需要宿主兼容层。
+2. 新增 `test/browser-guard.test.mjs` 回归断言：`__COMPAT_LAYER` 被剔除且不修改宿主 `process.env`。
+3. 后续 Windows 托管浏览器若再出现「子进程 exit 0 + 无 profile/日志 + browser-cdp-timeout」，先对比宿主环境的 `__COMPAT_LAYER` 与直接启动 Edge 的进程树，不要先怀疑 Edge/端口/旧 profile。
+
+**状态**：v3.13.7 已修复并三方发布，待用户升级后现场打开分身验证；未改 TOFUTURE 现有 profile。
+
+**教训**：Job Object 的 `childPid` 必须是稳定的浏览器主进程；Chromium/Edge 在兼容层或去提权路径下可能“先起子进程、自己 exit 0”，宿主环境清理与 Job 生命周期设计都要考虑这种自重启。

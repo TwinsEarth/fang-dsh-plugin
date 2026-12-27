@@ -79,3 +79,43 @@ test('yaml subset: quoted and folded scalars coexist', () => {
   assert.equal(r.value.a.quoted, 'keep: this')
   assert.equal(r.value.a.plain, 'fold me please')
 })
+
+test('yaml subset: plain mapping keys may contain colons without following spaces', () => {
+  // v3.13.7 回归：dsh-mnemon 的配置键带冒号（合法 YAML 纯量 key），
+  // 过去被当成 `include` + 值 `mnemon-source-mneko:`，下一行缩进错位报
+  // `line 92: unexpected indentation / content`，打挂母体元主 capture/recompute。
+  const src = [
+    '- insert:',
+    '    - id: mnemon',
+    '      name: dsh-mnemon',
+    '      config:',
+    '        entries:',
+    '          include:mnemon-source-mneko:',
+    '            config: {}',
+    '          include:mnemon-strategy-auto-capture:',
+    '            config: {}',
+    '          plain: tail',
+    '',
+  ].join('\n')
+  const r = parseYamlSubset(src)
+  assert.deepEqual(r.errors, [])
+  const entries = r.value[0].insert[0].config.entries
+  assert.deepEqual(entries['include:mnemon-source-mneko'], { config: {} })
+  assert.deepEqual(entries['include:mnemon-strategy-auto-capture'], { config: {} })
+  assert.equal(entries.plain, 'tail')
+})
+
+test('yaml subset: sibling key with colon after value still splits at first separator colon', () => {
+  const src = [
+    'name: "@dsh/session"',
+    'url: http://127.0.0.1:18000/?token=abc:def',
+    'include:mnemon-x:',
+    '  config: {}',
+    '',
+  ].join('\n')
+  const r = parseYamlSubset(src)
+  assert.deepEqual(r.errors, [])
+  assert.equal(r.value.name, '@dsh/session')
+  assert.equal(r.value.url, 'http://127.0.0.1:18000/?token=abc:def')
+  assert.deepEqual(r.value['include:mnemon-x'], { config: {} })
+})

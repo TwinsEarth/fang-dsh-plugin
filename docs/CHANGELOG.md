@@ -1,3 +1,37 @@
+## v3.13.7（2026-12-28）
+**主题：修两块 v3.13.6 现场回归 —— 母体补丁带冒号 YAML 键解析失败（生成元主失败 / 元主合并冲突）与 Windows `__COMPAT_LAYER` 导致托管浏览器 CDP 超时（分身未能打开）**
+
+### 背景
+- 用户升级 `@twinsearth/fang-dsh-plugin@3.13.6` 后在 TOFUTURE 贴出三组报错：
+  - `生成元主失败：从母体生成元主失败：母体 profile 不可读或补丁解析失败（capture: mother patch parse failed: line 92: unexpected indentation / content）`。
+  - `元主合并冲突：all · system · EssenceManager · orchestrator · essence=all; conflicts=2`。
+  - `bad · 分身未能打开 · 托管浏览器启动后没有暴露 CDP 端点，已拒绝打开；请检查浏览器进程与端口。`
+
+### 根因
+- **YAML 解析器键字符集过窄**：母体 `cordis.patch.yml` 的 dsh-mnemon 配置含合法 YAML 纯量键 `include:mnemon-source-mneko:`（冒号后无空格）。`parseYamlSubset` 的 4 处键正则只允许 `[A-Za-z0-9_$.-]+`，把它拆成 `include` + 值 `mnemon-source-mneko:`，下一行 `config: {}` 缩进错位留下 leftover，报 `line 92: unexpected indentation / content`。母体 profile 镜像同源，因此 `captureFromProfile` 与官方元主 `recompute` 同时失败，产生 `patch 解析错误` fatal conflict 与 `conflicted` 状态。
+- **托管浏览器继承了 `__COMPAT_LAYER=DetectorsAppHealth`**：Windows 注入的兼容层让 `msedge.exe` 初始进程拉起真正浏览器进程后以 0 退出；`fang-job-host.exe` 看到初始进程退出就关闭 Job Object，`KILL_ON_JOB_CLOSE` 杀掉真正浏览器进程树，导致 profile 未初始化、CDP 端口未监听、最终 `browser-cdp-timeout`。
+
+### 变更
+- `src/lib/rule-registry.mjs`：`inlineKey`、sequence 续行、`KEY_LINE`、`parseMapping` 4 处键正则字符集补冒号（`[A-Za-z0-9_$.:-]+`），保持分隔冒号后需空白或行尾的规则；`url: http://...` 等带冒号值仍正常。
+- `src/lib/browser-guard.mjs`：新增导出 `buildManagedBrowserEnv()`，大小写不敏感剔除宿主环境中的 `__COMPAT_LAYER`；`launchManagedBrowser` 在经 `fang-job-host.exe` 启动与直启浏览器两条路径都传入清洗后的 env。
+- 版本钉：`package.json`、`package-lock.json`、`src/kernel/types.mjs`、`test/kernel.test.mjs`、`test/plugins-shape.test.mjs`、`test/role-extensions.test.mjs`、`test/install-docs.test.mjs`、`README.md`。
+
+### 新增测试
+- `test/yaml-folded-scalar.test.mjs`：2 条回归（`include:mnemon-*:` 嵌套配置可解析且不串位；带冒号 URL 值仍按首个分隔冒号切分）。
+- `test/browser-guard.test.mjs`：1 条回归（`buildManagedBrowserEnv` 剔除大小写不敏感的 `__COMPAT_LAYER`、保留 PATH/TEMP、不修改源环境）。
+
+### 验证
+- TOFUTURE 真实母体 `%USERPROFILE%\.dsh\profiles\desktop\cordis.patch.yml` 在临时副本上跑修后解析器：`parsePatchEntries` → `errors=0 entries=20`。
+- TOFUTURE 上带 `__COMPAT_LAYER=DetectorsAppHealth` 环境运行临时副本的 `launchManagedBrowser`：`ok=true`、`GET /json/version` 返回 200、profile 生成 57 项；不写真实 profile / `D:\ToFuture\FangData`。
+- 定向测试 87/87；全量测试与服务端/门禁/构建结果见 `docs/AUDIT-v3.13.7.md` 与 `docs/RELEASE-v3.13.7.md`。
+
+### 边界
+- 不改 TOFUTURE 的 profile 与 `D:\ToFuture\FangData` 数据；不自动修复已落盘的 `conflicted` 元主状态，升级后由用户重试生成/重算恢复。
+- 不放松瓮城鉴权；不改变 DSH 宿主、原生 `fang-job-host.exe` 行为或浏览器启动参数。
+- 不处理历史遗留的 `NPM_TOKEN` GitHub secret 失效问题（本版发布方式见 RELEASE 文档）。
+
+---
+
 ## v3.13.6（2026-12-27）
 **主题：DSH 0.3.x Web 鉴权兼容 —— 瓮城全部 Web 路由声明 `auth: 'anonymous'`（修打开分身 401 / `fork-adapter-unavailable` / 「前端不可用」）**
 
