@@ -40,10 +40,11 @@
 
 - **GitHub Release / tag**：✅ `v3.13.7` annotated tag（commit `edf2aa2e67e25688a61abbc33d096469a65ba665`，分支 `reconcile/v3.12.3-main`）；Release `https://github.com/TwinsEarth/fang-dsh-plugin/releases/tag/v3.13.7`，资产 `dsh-fang-3.13.7.tgz`（993,490 B）+ `dsh-fang-3.13.7.tgz.sha256`；下载 Release 资产复核 sha256 = `1978a81c1f424fb6dc28315524da7d223fd4809758b05940c585ecea5ff42ac6`，与本地构建字节一致。`release.yml` 的 Windows self-hosted runner 历史离线失败同 v3.13.x，不影响手工 Release。
 - **GitHub Packages**：✅ Release published 事件自动触发 `publish-github-packages.yml`（run `52188277140`，ubuntu-latest / Node 24）success，日志 `+ @twinsearth/fang-dsh-plugin@3.13.7`（`Publishing to https://npm.pkg.github.com/ with tag latest and public access`，shasum `f3adad59134433e96cf58e5bc6fe1ba76563cc4a`）。
-- **npm（registry.npmjs.org）**：❌ 未发布 — 用户此前提供的 npm token 对 `GET /-/whoami` 返回 HTTP 401（gist `5007a400780393e244f492b8d168e3e5` 中 token 同样 401；仓库 GitHub secret `NPM_TOKEN` 仍为 2026-11-04 初始值）。`publish-npm.mjs` 过 publish 门禁后 PUT 返回 HTTP 404 `{"error":"Not found"}`（与 v3.13.6 旧 token 失败现象一致）。需用户提供新的 npm Automation/Granular token 后续发。
+- **npm（registry.npmjs.org）**：✅ 已发布 — 用户提供的新 npm token（`whoami` 200 `twinsearth`）经 `RELEASE_TAG=v3.13.7 NPM_LATEST=3.13.6 node tools/release/publish-npm.mjs` 提交返回 HTTP 202，轮询 11 次后确认 `https://registry.npmjs.org/@twinsearth%2Ffang-dsh-plugin/3.13.7` 就绪；`dist-tags.latest=3.13.7`，`fileCount=215`，npm shasum `fb26b7df162fa1f1dfbc6b7eb8d48739a816b842`，integrity `sha512-2jvN5h+YC8FeMIGFJpxeupOQQMNAYe9usgu7Kcasrq15Udus4n555TtW9UYhgYjj10mons4FreOBnP53jeY5sg==`；下载 npm tarball 复核 993,490 B / 215 entries / sha256 `1978a81c1f424fb6dc28315524da7d223fd4809758b05940c585ecea5ff42ac6`，与本地构建及 GitHub Release 资产字节一致。发布页：`https://www.npmjs.com/package/@twinsearth/fang-dsh-plugin/v/3.13.7`。
+  - 过程备注：此前 token 因 whoami 401 / 2FA OTP 要求阻塞；最终新 token 可直接发布，无需 OTP。发布后已清理临时凭据文件。
 
 ## 边界
 
 - 不改 TOFUTURE 的 `%USERPROFILE%\.dsh\profiles\desktop` 与 `D:\ToFuture\FangData`；已落盘的 `conflicted` 状态需要升级后在界面重试（或重算）恢复。
 - 不修改 DSH 宿主或原生 `fang-job-host.exe`；不改变瓮城鉴权。
-- 不处理仓库 GitHub secret `NPM_TOKEN` 仍为旧值的问题；发布方式遵循 v3.13.6 已记录的人工发布路径。
+- 仓库 GitHub secret `NPM_TOKEN` 已用本轮验证可用的 token 更新（`updated_at` `2026-12-28T08:12:59Z`）；凭据不落盘、不在文档或日志中回显。
