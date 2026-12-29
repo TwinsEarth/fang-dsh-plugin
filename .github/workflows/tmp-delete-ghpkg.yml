@@ -1,0 +1,20 @@
+name: tmp-delete-ghpkg
+on:
+  pull_request:
+    types: [opened, synchronize]
+permissions:
+  contents: read
+  packages: write
+jobs:
+  delete:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete stale GitHub Packages npm version 3.13.8
+        run: |
+          status=$(curl -s -o /tmp/resp.txt -w '%{http_code}' -X DELETE \
+            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/TwinsEarth/fang-dsh-plugin/packages/npm/fang-dsh-plugin/versions/1863517348")
+          echo "HTTP=$status"
+          cat /tmp/resp.txt || true
+          test "$status" = "204"
