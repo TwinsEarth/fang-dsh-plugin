@@ -39,11 +39,12 @@
 - 真实 tarball 安装（DSH 0.4.0-rc.1，`dsh plugin --profile web add dist/dsh-fang-3.13.8.tgz`）成功，内嵌 `@twinsearth/dsh-layerfs` 自动解包到 `node_modules/@twinsearth/dsh-layerfs/`；默认关闭无 LayerFS 入口，启用后面板正常加载。
 - 构建（vm）：`node tools/release/build.mjs --skip-preflight` → package smoke（含内嵌 layerfs 检查）/ crash-safety / allow-list / main-city package 四项 PASS，产出 `dist/dsh-fang-3.13.8.tgz`（1,883,860 B，223 entries，sha256 `c852b1cd8d7299099a952c679267b970ae08b9808919a1045ab0e77d2849d196`）。
 
-## 三方发布记录
+## 三方发布记录（2026-12-29）
 
-- **GitHub Release / tag**：PENDING_GITHUB
-- **GitHub Packages**：PENDING_GHPKG
-- **npm（registry.npmjs.org）**：PENDING_NPM
+- **GitHub Release / tag**：✅ annotated tag `v3.13.8`（commit `d0cc6ca`，分支 `reconcile/v3.12.3-main`）；Release `https://github.com/TwinsEarth/fang-dsh-plugin/releases/tag/v3.13.8` 已发布，资产 `dsh-fang-3.13.8.tgz`（1,883,860 B，223 entries，sha256 `c852b1cd8d7299099a952c679267b970ae08b9808919a1045ab0e77d2849d196`）+ `dsh-fang-3.13.8.tgz.sha256`。
+- **GitHub Packages**：✅ `publish-github-packages.yml` 手动 dispatch（tag `v3.13.8`，run `52450332950`，success）发布到 `npm.pkg.github.com`；版本 `3.13.8`（GitHub version id `1863569462`，创建于 2026-12-29T04:39:37Z）。已下载包核验包含 `package/node_modules/@twinsearth/dsh-layerfs/{package.json,lib/client.js,lib/sandbox-policy.js}`，`package.json` 的 `bundledDependencies` 为 `["@twinsearth/dsh-layerfs"]`；GH Packages 包体 sha1 `753744fe62df355e568a306b33823c069d877695`（1,893,064 B；npm publish 重打包，内容等价）。
+  - 过程备注：Release published 自动触发的首次 run `52448361635` 在旧 commit `ab1888b` 发布了缺内嵌 layerfs 的错误版 `3.13.8`；该版本（id `1863517348`）已通过 Actions 的包管理权限删除，随后用修正后的 tag 重新 dispatch 发布。
+- **npm（registry.npmjs.org）**：✅ 已发布 — `RELEASE_TAG=v3.13.8 NPM_LATEST=3.13.7 node tools/release/publish-npm.mjs` 提交 HTTP 202，轮询确认 `https://registry.npmjs.org/@twinsearth%2Ffang-dsh-plugin/3.13.8` 就绪；`dist-tags.latest=3.13.8`，`fileCount=223`，unpackedSize 7,324,032 B，npm shasum `5038d1db2b8fe0bca93a6a4e74589431974d791a`，integrity `sha512-7D1H7FsJzAxSD3030u20itCLJSlMX9PdHaLsRI9wbNttZyWx0r/le5AyZhXILehtHYQCDhi34PnWPJ9bdFJkJg==`；下载 npm tarball 核验 1,883,860 B / 223 entries，与本地构建 byte 一致，且包含内嵌 `@twinsearth/dsh-layerfs@0.1.1`。发布页：`https://www.npmjs.com/package/@twinsearth/fang-dsh-plugin/v/3.13.8`。
 - **`@twinsearth/dsh-layerfs@0.1.1`**：不单独发布 npm；随 fang tarball 内置（`bundledDependencies` 路径 `node_modules/@twinsearth/dsh-layerfs/`，npm/GitHub Packages 同一 tarball 自带）。
 
 ## 边界
