@@ -81,11 +81,13 @@ if (withManifest) {
     const pkg = readJson('package.json')
     const always = new Set(['package.json', 'README.md', 'LICENSE-CORE', 'LICENSE-SDK', 'LICENSE-COMMERCIAL', 'NOTICE', 'CLA.md', 'LICENSES/cordis-MIT.txt', 'tools/fangctl.mjs'])
     const files = manifest.files.map((f) => String(f).replace(/^package\//, ''))
+    const bundledPrefixes = (pkg.bundledDependencies ?? pkg.bundleDependencies ?? []).map((name) => `node_modules/${name}/`)
     const unexpected = []
     for (const rel of files) {
-      const allowed = always.has(rel) || (pkg.files ?? []).some((pattern) => globMatch(rel, pattern))
+      const isBundled = bundledPrefixes.some((prefix) => rel.startsWith(prefix))
+      const allowed = always.has(rel) || isBundled || (pkg.files ?? []).some((pattern) => globMatch(rel, pattern))
       if (!allowed) unexpected.push(rel)
-      if (/(^|\/)(dist|node_modules|test|\.git|\.env)(\/|$)/.test(rel) || /\.(log|tmp|bak|pem|key)$/i.test(rel)) unexpected.push(rel)
+      if ((!isBundled && /(^|\/)(dist|node_modules|test|\.git|\.env)(\/|$)/.test(rel)) || /\.(log|tmp|bak|pem|key)$/i.test(rel)) unexpected.push(rel)
     }
     packageCheck = { checked: true, files: files.length, unexpected }
     for (const rel of new Set(unexpected)) fail('package-file-not-allowlisted', rel)

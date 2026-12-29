@@ -1,0 +1,459 @@
+/* A project's storage: the staged flow, the Store share, main's facts, the
+   growth line and the per-save bars. Design spec 2026-12-11: no frames, cards
+   or tiles; each block is a title, its numbers and its chart, separated by
+   space. Neutral grey marks with the one accent on the result (Packed, this
+   project's share, the line of packed bytes, the bar in focus). Hover sits
+   under (hover:hover) and every animation settles under prefers-reduced-motion. */
+
+.nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.dashboard,
+.stagedFlow {
+  --storage-accent: var(--lf-tone-info-dot);
+  /* colours, not greys (owner 2026-12-11): saves teal, merges violet, the selection and results the accent */
+  --storage-mark: var(--lf-bough-2);
+  --storage-bar: color-mix(in srgb, var(--lf-bough-1) 70%, transparent);
+  --storage-track: var(--dsw-alias-border-l2);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.note {
+  margin: 12px 0 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.note strong {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+
+.dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+  min-width: 0;
+  padding-block: 12px 40px;
+}
+
+.dashboard :is(button, [role='button']):focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
+/* ---------- blocks: a title, then its figures ---------- */
+
+.panel {
+  min-width: 0;
+}
+
+.panelHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 12px;
+}
+
+.panelHead h3 {
+  margin: 0;
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.panelHead > span {
+  margin-left: auto;
+  font-size: 14px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 48px;
+}
+
+/* ---------- progress ---------- */
+
+.progress {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.progress > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.track {
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--lf-radius-pill); corner-shape: round;
+  background: var(--storage-track);
+}
+
+/* spans the track and slides in from the left (--lfs-fill, 0 to 1): a transform,
+   so live progress never reflows; the track clips it */
+.track > span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--storage-accent);
+  transform: translateX(calc((var(--lfs-fill, 0) - 1) * 100%));
+  transition: transform 400ms ease-out;
+}
+
+/* ---------- share of the Store ---------- */
+
+.share {
+  display: flex;
+  height: 8px;
+  margin: 16px 0 12px;
+  overflow: hidden;
+  border-radius: var(--lf-radius-pill); corner-shape: round;
+  background: var(--storage-track);
+}
+
+.share > span {
+  height: 100%;
+  background: var(--storage-accent);
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
+  font-size: 14px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.legend i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: var(--lf-radius-mark);
+  background: var(--storage-track);
+}
+
+.legend i[data-part='this'] {
+  background: var(--storage-accent);
+}
+
+.legend i[data-part='save'] {
+  background: var(--storage-bar);
+}
+
+.legend i[data-part='merge'] {
+  background: var(--storage-mark);
+}
+
+.legend b {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+
+/* ---------- facts: a label over its number ---------- */
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  gap: 24px 48px;
+}
+
+/* The figures have no title of their own: they read as part of the block above. */
+.panel + .facts {
+  margin-block-start: -16px;
+}
+
+.fact {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fact > span {
+  font-size: 14px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.fact > strong {
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-primary);
+}
+
+/* ---------- growth line ---------- */
+
+.growth {
+  display: block;
+  width: 100%;
+  height: 96px;
+  margin-top: 24px;
+  overflow: visible;
+}
+
+.growthLine {
+  stroke: var(--storage-accent);
+}
+
+.ends {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  font-size: 14px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.ends b {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+
+/* ---------- per-save bars ---------- */
+
+.summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 24px;
+  margin-top: 12px;
+  font-size: 14px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.summary b {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+
+.bars {
+  display: flex;
+  height: 80px;
+  align-items: flex-end;
+  gap: 4px;
+  margin-top: 24px;
+}
+
+.barSlot {
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  flex: 1;
+  align-items: flex-end;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: default;
+}
+
+.bar {
+  display: block;
+  width: 100%;
+  border-radius: var(--lf-radius-mark) var(--lf-radius-mark) 0 0;
+  background: var(--storage-bar);
+}
+
+.bar[data-merge='true'] {
+  background: var(--storage-mark);
+}
+
+.barSlot[aria-pressed='true'] .bar {
+  background: var(--storage-accent);
+}
+
+@media (hover: hover) {
+  .barSlot:hover .bar {
+    background: var(--storage-accent);
+  }
+}
+
+.tip {
+  min-height: 20px;
+  margin-top: 12px;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- footer ---------- */
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  font-size: 14px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* ---------- the staged flow ---------- */
+
+.flowLabels {
+  display: grid;
+  gap: 12px;
+  margin-top: 24px;
+  text-align: center;
+}
+
+/* an untitled funnel (the project Stats) opens its panel: no space above its labels */
+.panel > :first-child > .flowLabels:first-child {
+  margin-top: 0;
+}
+
+.flowLabels > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.flowLabels > div > span {
+  font-size: 14px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.flowLabels i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--stage, var(--storage-mark));
+}
+
+.stageLabel[data-result] i {
+  background: var(--storage-accent);
+}
+
+.flowLabels strong {
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-primary);
+}
+
+.flowSvg {
+  display: block;
+  width: 100%;
+  height: 132px;
+  margin-top: 16px;
+  overflow: visible;
+}
+
+.flowBand {
+  fill: color-mix(in srgb, var(--stage, var(--storage-mark)) 22%, transparent);
+}
+
+.flowPillar {
+  fill: var(--stage, var(--storage-mark));
+}
+
+.flowPillar[data-result] {
+  fill: var(--storage-accent);
+}
+
+.flowLabels .stageUnknown {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.flowSteps {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+  font-size: 14px;
+  color: var(--dsw-alias-label-secondary);
+  text-align: center;
+}
+
+/* ---------- responsive ---------- */
+
+@media (max-width: 600px) {
+  .flowLabels {
+    gap: 8px;
+  }
+
+  .flowLabels strong {
+    font-size: 18px;
+    line-height: 24px;
+  }
+
+  .flowSteps {
+    margin-inline: 0 !important;
+  }
+
+  .flowSvg {
+    height: 104px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .track > span {
+    transition: none;
+  }
+}
+
+/* Touch: Recount, the store link and the recent-save bars are thumb targets. */
+@media (pointer: coarse), (max-width: 834px) {
+  .dashboard :global(button) {
+    min-height: var(--lfs-tap, 44px);
+  }
+
+  .dashboard :global(a[href]) {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--lfs-tap, 44px);
+  }
+}
+
+/* A phone: the figures stack one per row, and the pair never keeps two
+   columns it cannot fit. */
+@media (max-width: 640px) {
+  .dashboard {
+    gap: 32px;
+  }
+
+  .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tip {
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+  }
+}

@@ -1,0 +1,1030 @@
+/* Logs page: filters, the call table, More, and the Reset confirm. */
+
+.muted {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* ---------- filters ---------- */
+
+.toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-block: calc(16px - var(--lfs-section-gap)) calc(24px - var(--lfs-section-gap));
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.search {
+  width: 240px;
+  max-width: 100%;
+}
+
+.opSelect {
+  min-width: 180px;
+}
+
+.writesOnly {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  box-sizing: border-box;
+  min-height: 32px;
+  padding: 0 12px;
+  gap: 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--lf-radius-control);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* The background reads as one count that toggles them: "54 hidden", pressed "54 background". */
+.bgToggle {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--lf-radius-control);
+  background: none;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.bgToggle[aria-pressed='true'] {
+  background: var(--dsw-alias-interactive-bg-active);
+  color: var(--dsw-alias-label-primary);
+}
+
+.bgToggle:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}
+
+@media (hover: hover) {
+  .writesOnly:hover,
+  .bgToggle:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 4px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--lf-radius-pill);
+  corner-shape: round;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.chipLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chipClear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--lf-radius-pill);
+  corner-shape: round;
+  background: none;
+  color: var(--dsw-alias-label-tertiary);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .chipClear:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+/* ---------- table ---------- */
+
+.tableCard {
+  overflow: hidden;
+  /* The table drops low-value columns when its own width runs short (below). */
+  container-type: inline-size;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.table th {
+  padding: 8px 12px 8px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  color: var(--dsw-alias-label-secondary);
+  text-align: left;
+  white-space: nowrap;
+}
+
+/* Fixed content widths (plus 24px padding); the command takes the rest. */
+.wTime { width: 112px; }
+.wClient { width: 60px; }
+.wOutcome { width: 120px; }
+.wMs { width: 64px; }
+.wSaved { width: 132px; }
+.wCaller { width: 160px; }
+
+/* A narrow table keeps the command readable: Client and Saved go first.
+   Fixed columns plus their padding take ~750px, so below ~1000px the
+   command would be squeezed to a few characters. */
+@container (max-width: 1000px) {
+  .wClient,
+  .wSaved {
+    display: none;
+  }
+}
+
+/* 12px + 20px line + 12px: a comfortable 44px row. */
+.table td {
+  padding: 12px;
+  vertical-align: middle;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row {
+  cursor: pointer;
+}
+
+.row:focus {
+  outline: none;
+}
+
+.row:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .row:hover td {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.num {
+  text-align: start;
+  font-variant-numeric: tabular-nums;
+}
+
+.time {
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.commandCell {
+  max-width: 0;
+}
+
+.command {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--dsw-font-s-14-font-family, inherit);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+/* `layerfs` quiet, the operation strong, the arguments plain. */
+.cmdBin {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.cmdVerb {
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.cmdArgs {
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* OK is a StateChip (dot and word) at the table's 12px */
+td .ok {
+  font-size: 12px;
+}
+
+/* A refusal code or exit code as a pill: the Tag palette in code type. */
+.codeTag {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--dsw-font-s-14-font-family, inherit);
+}
+
+.duration {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.saved {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.saved > * + * {
+  margin-inline-start: 8px;
+}
+
+.kind {
+  font-size: 12px;
+}
+
+.hex {
+  font-family: var(--dsw-font-s-14-font-family, inherit);
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* ---------- a phone: one call per stacked card ----------
+   The table keeps its header for assistive technology (role=table is explicit),
+   but on a phone the seven columns cannot share 350px: the row becomes three
+   lines — when, which client, outcome and duration, the command, then what it
+   saved and whose session it was. The client stays as a small label in the
+   first (meta) line, so a narrowed pane still says who made each call. The command keeps one line and scrolls sideways rather than
+   being squeezed to a few characters. */
+@container (max-width: 834px) {
+  .table thead {
+    display: none;
+  }
+
+  .table,
+  .table tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .table tr {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      'time client outcome duration'
+      'command command command command'
+      'saved saved session session';
+    align-items: center;
+    gap: 8px 12px;
+    box-sizing: border-box;
+    min-height: var(--lfs-tap, 44px);
+    padding: 12px;
+  }
+
+  .table tbody tr + tr {
+    border-top: 0.5px solid var(--dsw-alias-border-l2);
+  }
+
+  .table tbody tr + tr td {
+    border-top: 0;
+  }
+
+  .table td {
+    display: block;
+    padding: 0;
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+  }
+
+  .table td:nth-child(1) { grid-area: time; }
+  .table td:nth-child(2) {
+    grid-area: client;
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .table td:nth-child(3) { grid-area: command; min-width: 0; }
+  .table td:nth-child(4) { grid-area: outcome; justify-self: end; }
+  .table td:nth-child(5) { grid-area: duration; justify-self: end; }
+  .table td:nth-child(6) { grid-area: saved; display: block; min-width: 0; }
+  .table td:nth-child(7) { grid-area: session; min-width: 0; }
+  /* a card has no column headers: an empty Saved or Session cell is not drawn
+     as a bare dash, and a call with neither has no third line */
+  .table td[data-empty] { display: none; }
+
+  .commandCell {
+    max-width: none;
+  }
+
+  /* code keeps its line: swipe it, don't hyphenate it into a column of stubs */
+  .command {
+    overflow-x: auto;
+    padding-bottom: 4px;
+    text-overflow: clip;
+    white-space: nowrap;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .saved {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+/* ---------- full command popover (body-portaled, placed under its cell by CSS anchors) ---------- */
+
+.popover {
+  position: fixed;
+  z-index: 1100;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(640px, calc(100vw - 24px));
+  max-height: min(320px, 50vh);
+  overflow: auto;
+  position-area: bottom span-right;
+  position-try-fallbacks: flip-block, flip-inline;
+  justify-self: start;
+  align-self: start;
+  margin: 6px 0;
+  padding: 12px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--lf-radius-float);
+  background: var(--dsw-alias-bg-base);
+  cursor: auto;
+}
+
+.popoverText {
+  display: block;
+  font-family: var(--dsw-font-s-14-font-family, inherit);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.moreRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+/* ---------- confirmation ---------- */
+
+/* ---------- call detail ---------- */
+
+div.detailModal {
+  width: min(880px, 100%);
+  max-height: 100%;
+  gap: 0;
+  padding: 0;
+}
+
+.detailHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 24px 16px 0 24px;
+}
+
+.detailTitle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.detailOp {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--dsw-font-s-14-font-family, inherit);
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.detailNav {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.detailNav > .muted {
+  margin-inline-end: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.iconOnly {
+  width: 28px;
+  padding: 0;
+  justify-content: center;
+}
+
+.detailBody {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--lfs-section-gap);
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--lfs-section-gap) 24px calc(var(--lfs-section-gap) + var(--lfs-safe-bottom));
+}
+
+.detailSection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.copyButton {
+  flex: none;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.codeBlock {
+  box-sizing: border-box;
+  max-height: 320px;
+  margin: 0;
+  overflow: auto;
+  padding: 12px;
+  border-radius: var(--lf-radius-control);
+  background: var(--dsw-alias-bg-module-platform);
+  font-family: var(--dsw-font-s-14-font-family, inherit);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The command is one shell line: keep its words whole and let the block scroll. */
+.commandBlock {
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+.codeBlock:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
+/* The call's facts: label and value pairs on a grid, no card and no rules. */
+.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 12px 32px;
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.fact {
+  display: contents;
+}
+
+.fact > dt {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.fact > dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+
+.mono {
+  font-family: var(--dsw-font-s-14-font-family, inherit);
+}
+
+.factValue {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  max-width: 100%;
+}
+
+.fullHex {
+  font-family: var(--dsw-font-s-14-font-family, inherit);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.sessionFact {
+  display: inline-flex;
+  flex-direction: column;
+}
+
+.detailActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  font-size: 14px;
+}
+
+.outputStack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.outputMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.metaItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.refusalNotice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.refusalHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.disclosure > summary {
+  width: max-content;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+.disclosure > .codeBlock {
+  margin-top: 8px;
+}
+
+.stream {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.streamName {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--dsw-font-s-14-font-family, inherit);
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.outputMissing {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* ---------- phone: the call detail is a sheet ----------
+   Full width and full height, the head's controls stay at the top and the body
+   scrolls under them; the bottom pad clears the home indicator. */
+@media (max-width: 640px) {
+  div.detailModal {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100%;
+    margin: 0;
+    border-radius: 0;
+  }
+
+  .detailHead {
+    padding: 12px 8px 12px 16px;
+  }
+
+  .detailBody {
+    padding: 16px 16px calc(20px + var(--lfs-safe-bottom));
+  }
+
+  .detailActions {
+    gap: 8px 12px;
+  }
+
+  .codeBlock {
+    max-height: 40vh;
+  }
+}
+
+@media (pointer: coarse), (max-width: 834px) {
+  .iconOnly {
+    width: var(--lfs-tap, 44px);
+    height: var(--lfs-tap, 44px);
+  }
+
+  .copyButton {
+    min-height: var(--lfs-tap, 44px);
+  }
+
+  .detailActions > button,
+  .detailActions > a {
+    min-height: var(--lfs-tap, 44px);
+  }
+
+  .disclosure > summary {
+    display: flex;
+    align-items: center;
+    min-height: var(--lfs-tap, 44px);
+  }
+}
+
+/* A tag's word is text like any other on the page: no smaller than 12px.
+   `.tag` is our class on DSH's Tag (its `className` prop). */
+.table .tag,
+.detailModal .tag {
+  font-size: 12px;
+}
+
+/* Touch: the filter row's inputs, selects and buttons are thumb targets. */
+@media (pointer: coarse), (max-width: 834px) {
+  .filters input:not([type='checkbox'], [type='radio']),
+  .filters select,
+  .search input {
+    min-height: var(--lfs-tap, 44px);
+  }
+
+  .filters > button,
+  .filters button {
+    min-height: var(--lfs-tap, 44px);
+  }
+
+  .filters label {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--lfs-tap, 44px);
+  }
+}
+
+/* Touch: the log row's action links and tags are thumb targets. */
+@media (pointer: coarse), (max-width: 834px) {
+  .headerAction {
+    min-height: var(--lfs-tap, 44px);
+  }
+
+  .chipClear {
+    width: var(--lfs-tap, 44px);
+    height: var(--lfs-tap, 44px);
+  }
+
+  .moreRow button {
+    min-height: var(--lfs-tap, 44px);
+  }
+}
+
+/* The caller cell: the short id on one line (shortCaller), the full name in its tooltip. */
+.callerCell {
+  max-width: 160px;
+}
+
+.caller {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--dsw-font-s-14-font-family, inherit);
+  font-size: 12px;
+  text-align: left;
+}
+
+/* ---------- work first: family chips, caller rail, bursts and folds (view.ts) ---------- */
+
+.clientSelect {
+  min-width: 120px;
+}
+
+.families {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.familyChip,
+.opChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 0 12px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--lf-radius-pill); corner-shape: round;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.opChip {
+  min-height: 24px;
+  font-size: 12px;
+}
+
+.familyChip[aria-pressed='true'],
+.opChip[aria-pressed='true'] {
+  border-color: var(--dsw-alias-label-primary);
+  color: var(--dsw-alias-label-primary);
+}
+
+@media (hover: hover) {
+  .familyChip:hover,
+  .opChip:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.familyChip:focus-visible,
+.opChip:focus-visible,
+.railItem:focus-visible,
+.callerButton:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}
+
+.chipCount {
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The rail beside the table on a wide page, above it (scrolling sideways) on a narrow one. */
+.workArea {
+  container-type: inline-size;
+}
+
+.workLayout {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+
+.workMain {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.rail {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: calc(100vh - 160px);
+  overflow-y: auto;
+}
+
+.railGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.railHeading {
+  margin: 0;
+  padding: 0 8px 4px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.railItem {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 8px;
+  border: 0;
+  border-radius: var(--lf-radius-control);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 18px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.railItem[aria-pressed='true'] {
+  background: var(--dsw-alias-interactive-bg-active, var(--dsw-alias-interactive-bg-hover));
+}
+
+@media (hover: hover) {
+  .railItem:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.railName {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.railCount {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.railWrites {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.callerId {
+  display: inline-block;
+  max-width: 100%;
+  min-width: 0;
+  vertical-align: bottom;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.callerButton {
+  display: inline-flex;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--dsw-alias-link);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.backgroundRow td {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+@container (max-width: 760px) {
+  .workLayout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rail {
+    position: static;
+    flex-direction: row;
+    align-items: stretch;
+    gap: 8px;
+    max-height: none;
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+
+  /* a group keeps its chips' width: shrunk, they ran into the next group */
+  .railGroup {
+    flex: none;
+    flex-direction: row;
+    margin-top: 0;
+  }
+
+  .railHeading {
+    display: none;
+  }
+
+  .railItem {
+    flex: none;
+    width: auto;
+    max-width: 200px;
+    border: 0.5px solid var(--dsw-alias-border-l2);
+  }
+}
+
+/* ---------- why a refused call failed (cause.ts) ---------- */
+
+/* the row's short line under the command: the Store and its state now */
+.causeLine {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--lf-tone-danger-fg, var(--dsw-alias-label-secondary));
+}
+
+.repeatCount {
+  margin-left: 8px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.causeStack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.causeHead {
+  font-weight: 600;
+}
+
+.causeUnknown {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+/* An empty list's actions: Show background, Load older calls */
+.emptyActions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 12px; }

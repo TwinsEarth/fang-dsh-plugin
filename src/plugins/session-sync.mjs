@@ -7,7 +7,7 @@ import {
   z, roleGate, resolveDshHome, resolveFangLayout, SERVICE, FANG_VERSION, ensureDir, readJson, exists,
 } from '../kernel/index.mjs'
 import { exportSessions, importSessions } from '../lib/session-bundle.mjs'
-import { encodeWorkspaceKey } from '../lib/session-format.mjs'
+import { encodeWorkspaceKey, workspaceRecordPath } from '../lib/session-format.mjs'
 import { createHttpGuard } from '../lib/http-auth.mjs'
 
 export const name = 'fang-session-sync'
@@ -52,7 +52,7 @@ export function apply(ctx, config) {
       const doc = readJson(file)
       const table = doc?.tables?.workspaces
       if (!table || typeof table !== 'object') return []
-      return Object.entries(table).map(([id, ws]) => ({ id, path: ws?.path, title: ws?.title })).filter((w) => typeof w.path === 'string')
+      return Object.entries(table).map(([id, ws]) => ({ id, path: workspaceRecordPath(doc, ws), title: ws?.title })).filter((w) => typeof w.path === 'string' && w.path)
     } catch { return [] }
   }
 

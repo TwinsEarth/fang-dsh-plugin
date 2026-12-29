@@ -277,7 +277,13 @@ function checkTarball({ distDir, version, tarball, manifest }) {
   }
   const files = Array.isArray(doc.files) ? doc.files : []
   addCheck(checks, 'artifact: file list present', files.length > 0, 'blocker', `${files.length} entries`)
-  const bad = files.filter((rel) => /^package\/(dist|node_modules|\.git|\.env)/.test(rel) || /\.pem$|npm-token|gh-master-token/i.test(rel))
+  // v3.13.8：bundledDependencies 允许内嵌到 package/node_modules/<name>/（dsh-layerfs）。
+  const stagedBundled = doc.stagedPackageJson?.bundledDependencies ?? doc.stagedPackageJson?.bundleDependencies ?? []
+  const bundledPrefixes = (Array.isArray(stagedBundled) ? stagedBundled : []).map((name) => `package/node_modules/${name}/`)
+  const bad = files.filter((rel) => {
+    const isBundled = bundledPrefixes.some((prefix) => rel.startsWith(prefix))
+    return (!isBundled && /^package\/(dist|node_modules|\.git|\.env)/.test(rel)) || /\.pem$|npm-token|gh-master-token/i.test(rel)
+  })
   addCheck(checks, 'artifact: no forbidden entries', bad.length === 0, 'blocker', bad.length ? bad.slice(0, 5).join(',') : 'clean')
   const missing = REQUIRED_ARTIFACT_FILES.map((rel) => `package/${rel}`).filter((rel) => !files.includes(rel))
   addCheck(checks, 'artifact: required files inside tarball', missing.length === 0, 'blocker', missing.length ? `missing=${missing.join(',')}` : `${REQUIRED_ARTIFACT_FILES.length} files`)

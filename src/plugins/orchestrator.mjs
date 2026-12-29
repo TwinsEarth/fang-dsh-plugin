@@ -21,7 +21,7 @@ import {
   newId, iso, nowMs, bus, sleep, parseWebUrl, probeWebUrl,
   invokeCommercial, commercialConfigSchemaDefaults,
 } from '../kernel/index.mjs'
-import { parseWorkspaceIndex, scanSessionDirs, readBoundedEvents, extractSessionTitle, encodeWorkspaceKey } from '../lib/session-format.mjs'
+import { parseWorkspaceIndex, scanSessionDirs, readBoundedEvents, extractSessionTitle, encodeWorkspaceKey, workspaceDomainIsV3, workspaceRecordPath, ensureWorkspaceDocShape, putWorkspaceRecord } from '../lib/session-format.mjs'
 import { ensureEssenceRuntimePnpmConfig, readNodeLinker } from '../lib/pnpm-store.mjs'
 import { captureRuntimeProfileIntoEssence } from '../lib/runtime-capture.mjs'
 import { installWatchGuard } from '../lib/watch-guard.mjs'
@@ -3625,21 +3625,18 @@ export function apply(ctx, config) {
     if (!doc || typeof doc !== 'object') {
       doc = { unit: { name: 'workspace', version: 2 }, global: { initialized: true, defaultWorkspaceId: null, workspaceIds: [], archivedSessionIds: [], pinnedSessionIds: [] }, tables: { workspaces: {} } }
     }
-    doc.tables = doc.tables && typeof doc.tables === 'object' ? doc.tables : {}
-    doc.tables.workspaces = doc.tables.workspaces && typeof doc.tables.workspaces === 'object' ? doc.tables.workspaces : {}
-    doc.global = doc.global && typeof doc.global === 'object' ? doc.global : { initialized: true, defaultWorkspaceId: null, workspaceIds: [], archivedSessionIds: [], pinnedSessionIds: [] }
-    doc.global.workspaceIds = Array.isArray(doc.global.workspaceIds) ? doc.global.workspaceIds : []
+    ensureWorkspaceDocShape(doc)
     const workspaceId = `ws-${sha256(workspacePath).slice(0, 12)}`
     const existing = doc.tables.workspaces[workspaceId]
     const sessionIds = Array.isArray(existing?.sessionIds) ? existing.sessionIds.filter((id) => typeof id === 'string') : []
     if (!sessionIds.includes(sessionId)) sessionIds.push(sessionId)
-    doc.tables.workspaces[workspaceId] = {
+    putWorkspaceRecord(doc, workspaceId, {
       path: workspacePath,
       title: workspaceTitle,
       sessionIds,
       createdAt: existing?.createdAt ?? (Number.isFinite(meta?.createdAt) ? iso(meta.createdAt) : iso(nowMs())),
       updatedAt: iso(nowMs()),
-    }
+    })
     if (!doc.global.workspaceIds.includes(workspaceId)) doc.global.workspaceIds.push(workspaceId)
     if (!doc.global.defaultWorkspaceId) doc.global.defaultWorkspaceId = workspaceId
     doc.global.initialized = true
@@ -4367,7 +4364,7 @@ export function apply(ctx, config) {
       let workspacePath = ''
       try {
         const ws = readJson(path.join(task.homeDir, 'storages', 'workspace.json'), {})
-        workspacePath = Object.values(ws?.tables?.workspaces ?? {}).map((item) => String(item?.path ?? '')).find(Boolean) ?? ''
+        workspacePath = Object.values(ws?.tables?.workspaces ?? {}).map((item) => workspaceRecordPath(ws, item)).find(Boolean) ?? ''
       } catch { /* optional */ }
       const out = exportVault({ homeDir: task.homeDir, destDir: String(destDir), task: { ...task, workspacePath }, options })
       if (out.ok) audit('fork-exported', { taskId: task.taskId, dir: out.dir, files: out.files, bytes: out.bytes })
@@ -6669,11 +6666,15 @@ export function apply(ctx, config) {
     try {
       const motherLayout = resolveSessionsLayout()
       const motherRaw = exists(motherLayout.workspaceFile) ? fs.readFileSync(motherLayout.workspaceFile, 'utf8') : ''
+      let motherRawDoc = null
+      try { motherRawDoc = motherRaw ? JSON.parse(motherRaw) : null } catch { motherRawDoc = null }
       const mother = parseWorkspaceIndex(motherRaw)
       const keys = new Set(importedSessions.map((session) => String(session.workspaceKey)))
       const ids = new Set(importedSessions.map((session) => String(session.sessionId)))
       const targetFile = path.join(homeDir, 'storages', 'workspace.json')
-      const existing = exists(targetFile) ? parseWorkspaceIndex(fs.readFileSync(targetFile, 'utf8')) : { workspaces: [], global: { archivedSessionIds: [], pinnedSessionIds: [] } }
+      let existingRawDoc = null
+      try { existingRawDoc = exists(targetFile) ? readJson(targetFile) : null } catch { existingRawDoc = null }
+      const existing = existingRawDoc ? parseWorkspaceIndex(existingRawDoc) : { workspaces: [], global: { archivedSessionIds: [], pinnedSessionIds: [] } }
       const byPath = new Map(existing.workspaces.map((workspace) => [workspace.path, workspace]))
       for (const workspace of mother.workspaces) {
         if (!keys.has(encodeWorkspaceKey(workspace.path))) continue
@@ -6690,16 +6691,10 @@ export function apply(ctx, config) {
         ...(existing.global?.pinnedSessionIds ?? []),
         ...mother.global.pinnedSessionIds.filter((id) => ids.has(id)),
       ])]
-      const tables = {}
-      for (const workspace of workspaces) {
-        tables[workspace.id] = {
-          path: workspace.path, title: workspace.title, sessionIds: workspace.sessionIds,
-          createdAt: workspace.createdAt, updatedAt: workspace.updatedAt,
-        }
-      }
-      ensureDir(path.dirname(targetFile))
-      writeJsonAtomic(targetFile, {
-        unit: { name: 'workspace', version: 2 },
+      // DSH 0.4+ 的 workspace 域是 v3（环境表）；保留 v3 形状，0.3 仍写 v2。
+      const useV3 = workspaceDomainIsV3(motherRawDoc) || workspaceDomainIsV3(existingRawDoc)
+      const doc = {
+        unit: { name: 'workspace', version: useV3 ? 3 : 2 },
         global: {
           initialized: true,
           defaultWorkspaceId: workspaces[0]?.id ?? null,
@@ -6707,8 +6702,16 @@ export function apply(ctx, config) {
           archivedSessionIds,
           pinnedSessionIds,
         },
-        tables: { workspaces: tables },
-      })
+        tables: { workspaces: {}, ...(useV3 ? { environments: {} } : {}) },
+      }
+      for (const workspace of workspaces) {
+        putWorkspaceRecord(doc, workspace.id, {
+          path: workspace.path, title: workspace.title, sessionIds: workspace.sessionIds,
+          createdAt: workspace.createdAt, updatedAt: workspace.updatedAt,
+        })
+      }
+      ensureDir(path.dirname(targetFile))
+      writeJsonAtomic(targetFile, doc)
       return { ok: true, workspaces: workspaces.length }
     } catch (error) {
       return { ok: false, error: String(error?.message ?? error) }

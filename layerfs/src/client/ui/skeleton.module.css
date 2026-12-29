@@ -1,0 +1,56 @@
+/* Loading placeholders (Skeleton.tsx): static grey bars on the border tone,
+   no gradient and no shimmer (design spec 5.5). */
+
+.bar {
+  display: inline-block;
+  flex: none;
+  max-width: 100%;
+  border-radius: var(--lf-radius-token);
+  background: var(--dsw-alias-border-l2);
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 4px 0;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.end {
+  margin-left: auto;
+}
+
+.table {
+  display: flex;
+  flex-direction: column;
+}
+
+.tableRow {
+  display: grid;
+  grid-template-columns: minmax(0, 2.2fr) repeat(calc(var(--sk-cols, 4) - 1), minmax(0, 1fr));
+  align-items: center;
+  gap: 16px;
+  min-height: 72px;
+  padding: 0 24px;
+}
+
+.lead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.stack {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}

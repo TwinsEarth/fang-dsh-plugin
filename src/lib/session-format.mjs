@@ -99,7 +99,136 @@ function cleanList(value, filter = null) {
 }
 
 /**
- * 容错解析 workspace.json。
+ * workspace 存储域是否已升级到 v3（DSH 0.4+）：工作区记录不再带 path，
+ * 目录改存 tables.environments[defaultEnvironmentId].resources[0].path。
+ * v2（DSH 0.3.x）仍直接带 path；两种都兼容读取。
+ */
+export function workspaceDomainIsV3(doc) {
+  if (!doc || typeof doc !== 'object') return false
+  const version = Number(doc?.unit?.version)
+  if (Number.isFinite(version) && version >= 3) return true
+  const tables = doc?.tables
+  if (tables && typeof tables === 'object' && tables.environments && typeof tables.environments === 'object') return true
+  const workspaces = tables?.workspaces
+  if (workspaces && typeof workspaces === 'object') {
+    for (const rec of Object.values(workspaces)) {
+      if (rec && typeof rec === 'object' && typeof rec.defaultEnvironmentId === 'string' && rec.path === undefined) return true
+    }
+  }
+  return false
+}
+
+/** 读取一条 workspace 记录对应的工作区目录（兼容 v2 path 与 v3 environments）。 */
+export function workspaceRecordPath(doc, rec) {
+  if (!rec || typeof rec !== 'object') return ''
+  if (typeof rec.path === 'string' && rec.path.trim()) return rec.path.trim()
+  const envId = typeof rec.defaultEnvironmentId === 'string' ? rec.defaultEnvironmentId : ''
+  if (!envId) return ''
+  const env = doc?.tables?.environments?.[envId]
+  const resources = Array.isArray(env?.resources) ? env.resources : []
+  const main = resources.find((item) => item && item.kind === 'dir' && typeof item.path === 'string') ?? resources[0]
+  return typeof main?.path === 'string' ? main.path.trim() : ''
+}
+
+/** 生成一个新的 environment id（零 import 约束下优先用 Web Crypto）。 */
+function newEnvironmentId() {
+  const uuid = globalThis?.crypto?.randomUUID?.()
+  if (typeof uuid === 'string' && uuid) return uuid
+  return `env-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+/**
+ * 整流 workspace.json 的形状，保留已有版本（v2/v3）与未知字段。
+ * 不改写已有工作区记录，只在 v3 域里补空的 environments 表。
+ */
+export function ensureWorkspaceDocShape(doc) {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return null
+  if (!doc.unit || typeof doc.unit !== 'object') doc.unit = { name: 'workspace', version: 2 }
+  if (doc.unit.name === undefined) doc.unit.name = 'workspace'
+  if (!Number.isFinite(Number(doc.unit.version))) doc.unit.version = workspaceDomainIsV3(doc) ? 3 : 2
+  if (!doc.tables || typeof doc.tables !== 'object') doc.tables = {}
+  if (!doc.tables.workspaces || typeof doc.tables.workspaces !== 'object') doc.tables.workspaces = {}
+  if (!doc.global || typeof doc.global !== 'object') doc.global = {}
+  if (!Array.isArray(doc.global.workspaceIds)) doc.global.workspaceIds = []
+  if (!Array.isArray(doc.global.archivedSessionIds)) doc.global.archivedSessionIds = []
+  if (!Array.isArray(doc.global.pinnedSessionIds)) doc.global.pinnedSessionIds = []
+  if (doc.global.defaultWorkspaceId === undefined) doc.global.defaultWorkspaceId = null
+  if (doc.global.initialized === undefined) doc.global.initialized = true
+  if (workspaceDomainIsV3(doc)) {
+    doc.unit.version = Math.max(3, Number(doc.unit.version) || 3)
+    if (!doc.tables.environments || typeof doc.tables.environments !== 'object') doc.tables.environments = {}
+  }
+  return doc
+}
+
+/**
+ * 写入或更新一条 workspace 记录：v3 域自动维护 defaultEnvironmentId 与 environments 表，
+ * v2 域仍写 path。保留 prev/extra 的附加字段。
+ */
+export function putWorkspaceRecord(doc, id, { path = '', title = '', sessionIds = [], createdAt = null, updatedAt = null, extra = {} } = {}) {
+  ensureWorkspaceDocShape(doc)
+  const prev = doc.tables.workspaces[id]
+  const nowIso = updatedAt ?? new Date().toISOString()
+  const created = createdAt ?? prev?.createdAt ?? nowIso
+  const ids = Array.isArray(sessionIds) ? sessionIds.filter((sid) => typeof sid === 'string') : []
+  if (workspaceDomainIsV3(doc)) {
+    let envId = typeof prev?.defaultEnvironmentId === 'string' ? prev.defaultEnvironmentId : ''
+    if (!envId) envId = newEnvironmentId()
+    const prevEnv = doc.tables.environments[envId]
+    const prevResources = Array.isArray(prevEnv?.resources) ? prevEnv.resources : []
+    doc.tables.environments[envId] = {
+      ...(prevEnv && typeof prevEnv === 'object' ? prevEnv : {}),
+      resources: [{ kind: 'dir', path }, ...prevResources.slice(1)],
+      createdAt: prevEnv?.createdAt ?? created,
+      updatedAt: nowIso,
+    }
+    const next = { ...(prev && typeof prev === 'object' ? prev : {}), ...extra, title, defaultEnvironmentId: envId, sessionIds: ids, createdAt: created, updatedAt: nowIso }
+    delete next.path
+    doc.tables.workspaces[id] = next
+    return next
+  }
+  const next = { ...(prev && typeof prev === 'object' ? prev : {}), ...extra, path, title, sessionIds: ids, createdAt: created, updatedAt: nowIso }
+  doc.tables.workspaces[id] = next
+  return next
+}
+
+/** 只改工作区目录：v3 改 environments 资源，v2 改 path。 */
+export function setWorkspaceRecordPath(doc, id, rec, newPath, { updatedAt = null } = {}) {
+  ensureWorkspaceDocShape(doc)
+  const nowIso = updatedAt ?? new Date().toISOString()
+  if (workspaceDomainIsV3(doc)) {
+    let envId = typeof rec?.defaultEnvironmentId === 'string' ? rec.defaultEnvironmentId : ''
+    if (!envId || !doc.tables.environments[envId]) {
+      const merged = { ...(rec && typeof rec === 'object' ? rec : {}) }
+      delete merged.path
+      putWorkspaceRecord(doc, id, { path: newPath, title: merged.title ?? '', sessionIds: merged.sessionIds ?? [], createdAt: merged.createdAt, updatedAt: nowIso, extra: merged })
+      return
+    }
+    const env = doc.tables.environments[envId]
+    const resources = Array.isArray(env.resources) ? env.resources : []
+    env.resources = [{ kind: 'dir', path: newPath }, ...resources.slice(1)]
+    env.updatedAt = nowIso
+    const recNow = doc.tables.workspaces[id]
+    if (recNow && typeof recNow === 'object') { recNow.updatedAt = nowIso; delete recNow.path }
+    return
+  }
+  if (rec && typeof rec === 'object') { rec.path = newPath; rec.updatedAt = nowIso }
+}
+
+/** 删除一条工作区记录；v3 下同时清掉不再被引用的 environment。 */
+export function deleteWorkspaceRecord(doc, id) {
+  const rec = doc?.tables?.workspaces?.[id]
+  if (!rec) return
+  delete doc.tables.workspaces[id]
+  const envId = rec.defaultEnvironmentId
+  if (envId && doc.tables.environments && doc.tables.environments[envId]) {
+    const stillUsed = Object.values(doc.tables.workspaces).some((item) => item && item.defaultEnvironmentId === envId)
+    if (!stillUsed) delete doc.tables.environments[envId]
+  }
+}
+
+/**
+ * 容错解析 workspace.json（兼容 DSH 0.3 v2 与 DSH 0.4 v3）。
  * @param {string|object} raw JSON 文本或已解析对象
  * @returns {{workspaces:{id,path,title,sessionIds}[], global:{archivedSessionIds,pinnedSessionIds,workspaceIds,defaultWorkspaceId,initialized}, degraded:string[]}}
  */
@@ -130,7 +259,7 @@ export function parseWorkspaceIndex(raw) {
   const seenPaths = new Set()
   for (const [id, rec] of Object.entries(rawWorkspaces ?? {})) {
     if (!rec || typeof rec !== 'object') continue
-    const workspacePath = typeof rec.path === 'string' ? rec.path.trim() : ''
+    const workspacePath = workspaceRecordPath(doc, rec)
     if (!workspacePath) continue
     if (seenPaths.has(workspacePath)) continue
     seenPaths.add(workspacePath)

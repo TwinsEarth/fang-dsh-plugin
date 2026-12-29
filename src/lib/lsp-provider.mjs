@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 
 import { DELEGATE_ERROR } from './contract-delegation.mjs'
 import { LSP_ACTION_TO_OPERATION, LSP_READ_ACTIONS } from './lsp-delegation.mjs'
+import { workspaceRecordPath } from './session-format.mjs'
 
 export const LSP_PROVIDER_MOTHER = 'mother'
 export const LSP_PROVIDER_FORK = 'fork-local'
@@ -80,7 +81,7 @@ export function collectForkWorkspaceRoots(taskHomes = [], { readFileSync = fs.re
       const ids = Array.isArray(doc?.global?.workspaceIds) ? doc.global.workspaceIds : []
       const tables = doc?.tables?.workspaces ?? {}
       for (const id of ids) {
-        const workspacePath = String(tables?.[id]?.path ?? '').trim()
+        const workspacePath = workspaceRecordPath(doc, tables?.[id])
         if (workspacePath) roots.add(path.resolve(workspacePath))
       }
     } catch { /* a fork without a workspace index contributes nothing */ }

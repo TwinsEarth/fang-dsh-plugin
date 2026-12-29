@@ -1,0 +1,162 @@
+/* The plugin's dialog layout (DialogFrame.tsx), drawn inside DSH's headless
+   Modal card: DSH gives the card (radius, layer-2, prominent elevation, the
+   mask and its fade). Head, a scrolling body, and a foot that stays in view. */
+
+.frame[role='dialog'] {
+  width: min(560px, 100%);
+  /* the card grows with its content up to DSH's padded root, then the body scrolls */
+  max-height: 100%;
+  gap: 0;
+  padding: 0;
+  animation: lfsDialogIn var(--lfs-dur-base, 200ms) var(--lfs-ease-out, ease-out) both;
+}
+
+.wide[role='dialog'] {
+  width: min(680px, 100%);
+}
+
+@keyframes lfsDialogIn {
+  from { opacity: 0; transform: translateY(4px) scale(0.99); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ---------- head ---------- */
+
+.head {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 24px 20px 20px 32px;
+}
+
+/* The head is the title alone (design spec 1.6): no icon tile, no purpose line. */
+.title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding-top: 4px;
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+
+/* DSH inputs inside our dialogs: a placeholder readable on white (design spec 5.6) */
+.frame input::placeholder,
+.frame textarea::placeholder {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.close {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--lf-radius-control);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  transition: background-color var(--lfs-dur-quick, 120ms) var(--lfs-ease-out, ease-out);
+}
+
+@media (hover: hover) {
+  .close:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.close:active:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-active);
+}
+
+.close:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}
+
+.close:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* ---------- body ---------- */
+
+.body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 24px;
+  min-height: 0;
+  padding: 4px 32px 24px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+
+.bodyEmpty {
+  height: 4px;
+}
+
+/* ---------- sections ---------- */
+
+/* a group of fields: spacing only, no frame inside the card (design spec 1) */
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sectionBody {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* ---------- foot ---------- */
+
+.foot {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 16px 32px calc(20px + var(--lfs-safe-bottom, 0px));
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.busy .head,
+.busy .body {
+  cursor: progress;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .frame[role='dialog'] { animation: none; }
+  .close { transition: none; }
+}
+
+/* Touch: the card fits the viewport, bigger close target. */
+@media (pointer: coarse), (max-width: 834px) {
+  .close {
+    width: var(--lfs-tap, 44px);
+    height: var(--lfs-tap, 44px);
+    margin: -8px -8px 0 0;
+  }
+
+  .head {
+    padding: 20px 16px 16px 20px;
+  }
+
+  .body {
+    padding: 4px 20px 20px;
+  }
+
+  .foot {
+    padding: 12px 20px calc(16px + var(--lfs-safe-bottom, 0px));
+  }
+}

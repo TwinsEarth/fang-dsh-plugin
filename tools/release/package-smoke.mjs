@@ -58,7 +58,8 @@ try {
   const patchPath = path.join(pkgDir, 'cordis.patch.yml')
   const patch = fs.existsSync(patchPath) ? fs.readFileSync(patchPath, 'utf8') : ''
   const rowIds = [...patch.matchAll(/^\s*-\s*id:\s*['"]?([A-Za-z0-9_-]+)/gm)].map((m) => m[1])
-  check('cordis rows = 18', rowIds.length === 18, `rows=${rowIds.length}`)
+  // 20 个 insert 行（原 18 + layerfs + fang-layerfs-sandbox-policy）+ 1 个 sandbox-policy 禁用覆盖。
+  check('cordis rows = 20 (+1 sandbox-policy disable)', rowIds.length === 21 && rowIds.includes('sandbox-policy'), `rows=${rowIds.length}`)
   check('no invalid ui-fang loader row', !rowIds.includes('ui-fang'))
   const fiveForkRows = [...patch.matchAll(/^\s*maxForks:\s*5\s*$/gm)].length
   check(
@@ -77,6 +78,12 @@ try {
   const invalidLocale = localeFiles.filter((name) => !/^[a-z]{2,3}(-[a-z0-9]+)*$/i.test(name.slice(0, -5)))
   check('locale filenames are language ids', invalidLocale.length === 0, invalidLocale.join(', '))
   check('locale contains no AppleDouble sidecars', !localeFiles.some((name) => name.startsWith('._') || name === '.DS_Store'))
+
+  const bundledLayerfs = path.join(pkgDir, 'node_modules', '@twinsearth', 'dsh-layerfs')
+  let bundledMeta = null
+  try { bundledMeta = JSON.parse(fs.readFileSync(path.join(bundledLayerfs, 'package.json'), 'utf8')) } catch { /* explicit check below */ }
+  check('bundled @twinsearth/dsh-layerfs present', Boolean(bundledMeta) && bundledMeta.name === '@twinsearth/dsh-layerfs' && bundledMeta.version === '0.1.1', bundledMeta ? `${bundledMeta.name}@${bundledMeta.version}` : 'missing')
+  check('bundled @twinsearth/dsh-layerfs client shipped', fs.existsSync(path.join(bundledLayerfs, 'lib', 'client.js')) && fs.existsSync(path.join(bundledLayerfs, 'lib', 'sandbox-policy.js')))
 
   const pluginsDir = path.join(pkgDir, 'src', 'plugins')
   const pluginFiles = fs.readdirSync(pluginsDir).filter((f) => f.endsWith('.mjs') && f !== 'imports.mjs')

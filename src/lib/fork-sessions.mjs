@@ -15,7 +15,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
 import { randomUUID } from 'node:crypto'
-import { encodeWorkspaceKey } from './session-format.mjs'
+import { encodeWorkspaceKey, ensureWorkspaceDocShape, putWorkspaceRecord } from './session-format.mjs'
 
 // 复用并对外暴露，便于调用方与测试统一。
 export { encodeWorkspaceKey }
@@ -98,12 +98,7 @@ function readWorkspaceIndex(homeDir) {
       tables: { workspaces: {} },
     }
   }
-  doc.tables = doc.tables && typeof doc.tables === 'object' ? doc.tables : {}
-  doc.tables.workspaces = doc.tables.workspaces && typeof doc.tables.workspaces === 'object' ? doc.tables.workspaces : {}
-  doc.global = doc.global && typeof doc.global === 'object'
-    ? doc.global
-    : { initialized: true, defaultWorkspaceId: null, workspaceIds: [], archivedSessionIds: [], pinnedSessionIds: [] }
-  doc.global.workspaceIds = Array.isArray(doc.global.workspaceIds) ? doc.global.workspaceIds : []
+  ensureWorkspaceDocShape(doc)
   return { file, doc }
 }
 
@@ -138,13 +133,13 @@ export function ensureForkEmptySession(homeDir, { workspacePath = '', workspaceT
   const previous = doc.tables.workspaces[workspaceId]
   const sessionIds = Array.isArray(previous?.sessionIds) ? previous.sessionIds.filter((id) => typeof id === 'string') : []
   if (!sessionIds.includes(sessionId)) sessionIds.push(sessionId)
-  doc.tables.workspaces[workspaceId] = {
+  putWorkspaceRecord(doc, workspaceId, {
     path: cwd,
     title,
     sessionIds,
     createdAt: previous?.createdAt ?? new Date(now).toISOString(),
     updatedAt: new Date(now).toISOString(),
-  }
+  })
   if (!doc.global.workspaceIds.includes(workspaceId)) doc.global.workspaceIds.push(workspaceId)
   if (!doc.global.defaultWorkspaceId) doc.global.defaultWorkspaceId = workspaceId
   doc.global.initialized = true

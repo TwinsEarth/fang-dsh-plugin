@@ -10,7 +10,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
-import { encodeWorkspaceKey, SESSION_LOG_FILE } from './session-format.mjs'
+import { encodeWorkspaceKey, SESSION_LOG_FILE, ensureWorkspaceDocShape, workspaceRecordPath, putWorkspaceRecord, deleteWorkspaceRecord } from './session-format.mjs'
 
 export const DEFAULT_LEGACY_WORKSPACE_ROOTS = [
   'E:\\DSH\\DS',
@@ -226,29 +226,38 @@ function listSessionDirs(dir) {
 function mergeWorkspaceEntry(index, entryId, entry, mappedPath, oldKey, newKey) {
   const tables = index.tables.workspaces
   const sessionIds = [...new Set([...(entry.sessionIds ?? [])])]
+  const originalPath = workspaceRecordPath(index, entry)
   // If an earlier run already created the mapped entry, merge it and keep one id.
   for (const [otherId, other] of Object.entries(tables)) {
     if (otherId === entryId) continue
-    if (normalizeWorkspacePath(other?.path) !== normalizeWorkspacePath(mappedPath)) continue
+    if (normalizeWorkspacePath(workspaceRecordPath(index, other)) !== normalizeWorkspacePath(mappedPath)) continue
     for (const id of other.sessionIds ?? []) if (!sessionIds.includes(id)) sessionIds.push(id)
-    delete tables[otherId]
+    deleteWorkspaceRecord(index, otherId)
     const ids = Array.isArray(index.global.workspaceIds) ? index.global.workspaceIds : []
     index.global.workspaceIds = ids.filter((id) => id !== otherId)
     if (index.global.defaultWorkspaceId === otherId) index.global.defaultWorkspaceId = entryId
   }
-  tables[entryId] = {
+  const nowIso = new Date().toISOString()
+  const extra = {
     ...entry,
-    path: mappedPath,
-    sessionIds,
-    updatedAt: new Date().toISOString(),
     workspaceMapping: {
       mode: LEGACY_WORKSPACE_MODE,
-      originalPath: String(entry.path ?? ''),
+      originalPath,
       oldWorkspaceKey: oldKey,
       newWorkspaceKey: newKey,
-      at: new Date().toISOString(),
+      at: nowIso,
     },
   }
+  delete extra.path
+  delete extra.defaultEnvironmentId
+  putWorkspaceRecord(index, entryId, {
+    path: mappedPath,
+    title: entry.title ?? '',
+    sessionIds,
+    createdAt: entry.createdAt,
+    updatedAt: nowIso,
+    extra,
+  })
 }
 
 /**
@@ -267,16 +276,13 @@ export function migrateForkWorkspace(homeDir, {
   try { index = readJson(indexFile) } catch (error) {
     return { ok: false, error: 'workspace-index-invalid', detail: String(error?.message ?? error), changed: false, mappings: [], moved: [], conflicts: [] }
   }
-  index.tables = index.tables && typeof index.tables === 'object' ? index.tables : {}
-  index.tables.workspaces = index.tables.workspaces && typeof index.tables.workspaces === 'object' ? index.tables.workspaces : {}
-  index.global = index.global && typeof index.global === 'object' ? index.global : {}
-  index.global.workspaceIds = Array.isArray(index.global.workspaceIds) ? index.global.workspaceIds : []
+  ensureWorkspaceDocShape(index)
 
   const mappings = []
   const moved = []
   const conflicts = []
   for (const [entryId, entry] of Object.entries(index.tables.workspaces)) {
-    const original = String(entry?.path ?? '').trim()
+    const original = String(workspaceRecordPath(index, entry) ?? '').trim()
     if (!isLegacyWorkspacePath(original, roots)) continue
     const mapped = mappedWorkspacePath(home, original)
     ensureDir(mapped)

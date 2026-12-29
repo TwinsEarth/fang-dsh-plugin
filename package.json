@@ -1,9 +1,9 @@
 {
   "name": "@local/fang-dsh-plugin",
-  "version": "3.13.7",
+  "version": "3.13.8",
   "private": true,
   "type": "module",
-  "description": "瓮城：DSH 的第一台虚拟机！插件开发狂魔、多任务并发狂与安全焦虑症患者的隔离沙箱：热更新坏了秒回滚，多开不崩各跑各的，危险代码进审核与独立沙箱。1 编排器 + 18 个子插件模块。",
+  "description": "瓮城：DSH 的第一台虚拟机！插件开发狂魔、多任务并发狂与安全焦虑症患者的隔离沙箱：热更新坏了秒回滚，多开不崩各跑各的，危险代码进审核与独立沙箱。1 编排器 + 19 个子插件模块。",
   "exports": {
     ".": "./src/index.mjs",
     "./compose": "./src/compose.mjs",
@@ -30,7 +30,8 @@
     "./session-sync": "./src/plugins/session-sync.mjs",
     "./session-router": "./src/plugins/session-router.mjs",
     "./decision-center": "./src/plugins/decision-center.mjs",
-    "./contract": "./src/contract/index.js"
+    "./contract": "./src/contract/index.js",
+    "./layerfs-sandbox-policy": "./src/plugins/layerfs-sandbox-policy.mjs"
   },
   "files": [
     "src/**/*.mjs",
@@ -133,10 +134,12 @@
   },
   "license": "AGPL-3.0-or-later",
   "engines": {
-    "node": ">=22"
+    "node": ">=22",
+    "dsh": ">=0.3.0-rc.1 <0.5.0"
   },
   "optionalDependencies": {
-    "@twinsearth/dsh-fang-web-entry": "0.1.1"
+    "@twinsearth/dsh-fang-web-entry": "0.1.1",
+    "@twinsearth/dsh-layerfs": "0.1.1"
   },
   "devDependencies": {
     "jsdom": "^31.0.0"
@@ -151,5 +154,11 @@
   "homepage": "https://github.com/TwinsEarth/fang-dsh-plugin#readme",
   "bugs": {
     "url": "https://github.com/TwinsEarth/fang-dsh-plugin/issues"
-  }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-sandbox-policy": ">=0.3.0-rc.1 <0.5.0"
+  },
+  "bundledDependencies": [
+    "@twinsearth/dsh-layerfs"
+  ]
 }

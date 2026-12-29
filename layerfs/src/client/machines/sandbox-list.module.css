@@ -1,0 +1,533 @@
+/* Shared SandboxList. Semantic tokens only (--dsw-alias-*, --lf-tone-*). */
+
+.listWrap {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.listBody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.search {
+  box-sizing: border-box;
+  width: min(410px, 100%);
+  height: 32px;
+}
+
+.search input::placeholder {
+  color: var(--dsw-alias-label-secondary);
+  opacity: 1;
+}
+
+.grow {
+  flex: 1;
+}
+
+.tableWrap {
+  min-width: 0;
+  overflow-x: auto;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--lf-radius-card);
+  background: var(--dsw-alias-settings-card-fill);
+}
+
+.table {
+  font-family: inherit;
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.table th {
+  padding: 8px var(--lfs-list-inset);
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  font-weight: 400;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.table thead th {
+  padding-block: 8px 8px;
+  line-height: 16px;
+}
+
+.table th.num {
+  text-align: right;
+}
+
+.table td {
+  padding: 8px var(--lfs-list-inset);
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.table th:last-child,
+.table td:last-child {
+  padding-right: 16px;
+}
+
+.table tbody:last-child tr:last-child td {
+  border-bottom: 0;
+}
+
+.groupRow th {
+  padding: 16px 16px 8px;
+  border-bottom: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.groupCount {
+  margin-left: 8px;
+  color: var(--dsw-alias-label-tertiary);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.row {
+  height: var(--lfs-list-row-height);
+  cursor: pointer;
+}
+
+.row[data-clickable='false'] {
+  cursor: default;
+}
+
+.row[data-state='deleting'] {
+  opacity: 0.55;
+}
+
+@media (hover: hover) {
+  .row[data-clickable='true']:hover td {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.row[aria-selected] td {
+  background: var(--dsw-alias-interactive-bg-active);
+}
+
+/* the row's Sandbox mark, beside its name and where it is (both lines) */
+.nameWrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.rowIcon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: var(--lfs-list-icon);
+  height: var(--lfs-list-icon);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--lf-radius-control);
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.rowIcon[data-tone='accent'] {
+  border-color: var(--lf-tone-info-border);
+  background: var(--lf-tone-info-bg);
+  color: var(--lf-tone-info-fg);
+}
+
+.rowIcon[data-tone='danger'] {
+  border-color: var(--lf-tone-danger-border);
+  background: var(--lf-tone-danger-bg);
+  color: var(--lf-tone-danger-fg);
+}
+
+.nameText {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.nameCell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-width: 0;
+}
+
+/* On narrow screens the state and Host mode chips wrap under the name rather
+   than squeezing it to "h…" (verification pass 2026-12-11, 1024 px). */
+.nameCell > .nameButton {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+
+.nameCell > :not(.nameButton) {
+  flex: none;
+}
+
+.nameCell [data-sandbox-state] {
+  font-size: 12px;
+  line-height: 17px;
+  font-weight: 400;
+}
+
+.nameButton {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0;
+  border: 0;
+  border-radius: var(--lf-radius-token);
+  background: none;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nameButton:disabled {
+  cursor: default;
+}
+
+.nameButton:focus-visible {
+  outline: 2px solid var(--dsw-alias-link);
+  outline-offset: 2px;
+}
+
+.where {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: 4px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.branch {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.notIsolated {
+  color: var(--dsw-alias-label-tertiary);
+  cursor: help;
+}
+
+.machineCell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  vertical-align: middle;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
+  white-space: nowrap;
+}
+
+/* the Projects cell: the LayerFS mark, the first project (ellipsised), then +n */
+td[data-col='projects'] {
+  max-width: 260px;
+}
+
+.projects {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+  vertical-align: middle;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.projects > svg {
+  flex: none;
+}
+
+.projectName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-primary);
+}
+
+.projectMore {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.doing {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  vertical-align: middle;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.doing[data-busy] {
+  color: var(--dsw-alias-label-primary);
+}
+
+.changes {
+  color: var(--dsw-alias-label-primary);
+}
+
+
+.changes[data-left] {
+  color: var(--lf-tone-warning-fg);
+}
+
+.dim {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.staleMeta {
+  margin-top: 4px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+}
+
+.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.actionsCell {
+  width: 1%;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--lfs-gap-control, 4px);
+  min-width: 172px;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ---------- loading skeleton shaped like the toolbar + 5-row table ---------- */
+
+.skStrip {
+  display: flex;
+  gap: 12px;
+}
+
+.skChip {
+  width: 168px;
+  height: 64px;
+  border-radius: var(--lf-radius-control);
+}
+
+.skToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.skTable {
+  display: flex;
+  flex-direction: column;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--lf-radius-card);
+  background: var(--dsw-alias-settings-card-fill);
+  overflow: hidden;
+}
+
+.skHead,
+.skRow {
+  display: grid;
+  grid-template-columns: 2.2fr 1.2fr 1fr 1.1fr;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 16px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.skTable[data-no-machine] .skHead,
+.skTable[data-no-machine] .skRow {
+  grid-template-columns: 2.4fr 1.2fr 1fr 1.1fr;
+}
+
+.skRow:last-child {
+  border-bottom: 0;
+}
+
+.skName {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* The inventory's action cell takes the final two tracks for its inline buttons; the track
+   before them stays empty, so the columns line up with the other Home tabs. */
+@container (min-width: 880px) {
+  /* a row grows when its name's chips wrap (narrow screens); the list height is its floor (verification pass 2026-12-11) */
+  .table[data-resource-columns] tr.row {
+    height: auto;
+    min-height: var(--lfs-list-row-height);
+  }
+  .table[data-resource-columns] tr {
+    display: grid;
+    grid-template-columns: var(--lfs-resource-columns);
+    column-gap: var(--lfs-list-column-gap);
+    padding-inline: var(--lfs-list-inset);
+    align-items: center;
+    box-sizing: border-box;
+  }
+  .table[data-resource-columns] :is(th, td) {
+    min-width: 0;
+    padding-inline: 0;
+    border-bottom: 0;
+    text-align: start;
+  }
+  .table[data-resource-columns] :is(th, td):last-child {
+    grid-column: -3 / -1;
+    width: auto;
+    text-align: end;
+  }
+  .table[data-resource-columns] thead tr,
+  .table[data-resource-columns] tbody tr:not(:last-child) {
+    border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  }
+  .table[data-resource-columns] tr[aria-selected] { background: var(--dsw-alias-interactive-bg-active); }
+  @media (hover: hover) {
+    .table[data-resource-columns] tr[data-clickable='true']:hover { background: var(--dsw-alias-interactive-bg-hover); }
+  }
+  .table[data-resource-columns] .row td { background: transparent; }
+}
+
+@container (max-width: 600px) {
+  .toolbar { gap: 12px 8px; }
+  .toolbar > .search { order: 1; flex: 1 1 0; width: auto; min-width: 0; }
+  .toolbar > .grow { display: none; }
+  .toolbar > :last-child { order: 2; flex: none; }
+  .toolbar > :nth-child(2) { order: 3; flex: 1 1 100%; }
+
+  .tableWrap { overflow-x: visible; }
+  .table,
+  .table tbody { display: block; }
+  .table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .groupRow,
+  .groupRow th { display: block; }
+
+  .row {
+    height: auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 16px;
+    row-gap: 8px;
+    position: relative;
+    padding: 8px var(--lfs-list-inset);
+    border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  }
+  tbody:last-child .row:last-child { border-bottom: 0; }
+  .row::after { content: ''; order: 2; flex-basis: 100%; height: 0; }
+  .row td,
+  .row td:last-child { padding: 0; border: 0; background: none; }
+  @media (hover: hover) {
+    .row[data-clickable='true']:hover { background: var(--dsw-alias-interactive-bg-hover); }
+    .row[data-clickable='true']:hover td { background: none; }
+  }
+  .row[aria-selected] { background: var(--dsw-alias-interactive-bg-active); }
+  .row[aria-selected] td { background: none; }
+  .actions { min-width: 0; }
+  .where { min-width: 0; }
+  .where > span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+  /* the name line keeps the row's width; its actions close the meta line at the right */
+  td[data-col='name'] { order: 1; flex: 1 1 100%; min-width: 0; }
+  td[data-col='actions'] { order: 3; width: auto; margin-inline-start: auto; }
+  td[data-col='machine'],
+  td[data-col='projects'],
+  td[data-col='doing'],
+  td[data-col='changes'] {
+    order: 3;
+    font-size: 14px;
+    line-height: 18px;
+    color: var(--dsw-alias-label-secondary);
+    text-align: left;
+  }
+  .row td[data-col='actions'] :has(> button[aria-haspopup='menu']) {
+    position: absolute;
+    inset-block-start: 8px;
+    inset-inline-end: var(--lfs-list-inset);
+  }
+  .secondaryAct { display: none; }
+}
+
+/* Touch: search field, name/link controls, row actions, 12px text floor. */
+@media (pointer: coarse), (max-width: 834px) {
+  .search input {
+    font-size: 16px;
+  }
+
+  .actions {
+    gap: var(--lfs-gap-control, 8px);
+  }
+
+  .actions :global(button) {
+    min-height: var(--lfs-tap, 44px);
+  }
+
+  .nameButton {
+    min-height: var(--lfs-tap, 44px);
+  }
+
+  .staleMeta {
+    font-size: 12px;
+  }
+}
+
+@container (max-width: 480px) {
+  .nameButton { font-size: 14px; }
+}
+

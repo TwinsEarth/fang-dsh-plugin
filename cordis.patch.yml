@@ -158,3 +158,22 @@
     # so the plugin is fully usable without the PC Electron client.
     - id: fang-web-entry
       name: '@twinsearth/dsh-fang-web-entry'
+
+    # Child plugin: dsh-layerfs (default OFF). Enable by overriding this row in
+    # the profile/user patch (`- id: layerfs` + `disabled: false`). The sandbox
+    # policy replacement below is always on and behaves exactly like stock while
+    # layerfs is disabled.
+    - id: layerfs
+      name: '@twinsearth/dsh-layerfs'
+      disabled: true
+      config:
+        checkpoints: turn
+
+    - id: fang-layerfs-sandbox-policy
+      name: '@twinsearth/fang-dsh-plugin/layerfs-sandbox-policy'
+      config: {}
+
+# dsh-layerfs ships its own sandbox policy subclass; replace the stock row so
+# LayerFS's home paths are writable when enabled without toggling the service.
+- id: sandbox-policy
+  disabled: true

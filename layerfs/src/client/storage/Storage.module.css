@@ -1,0 +1,1666 @@
+/* Storage page. The page shell, head, sections, cards and facts come from the
+   shared kit (../ui); this sheet lays out Storage's own rows, tables, jobs and
+   dialogs. Hover affordances sit under @media (hover: hover). */
+
+.mono {
+  font-family: var(--dsw-font-s-14-font-family, inherit);
+  font-size: 14px;
+}
+
+.muted {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+/* The quiet Session tag on a Sandbox card (parts.tsx SessionTag): the card's one owner, not a control. */
+.sessionTag {
+  flex-shrink: 0;
+  margin-right: 8px;
+  padding: 4px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--lf-radius-pill);
+  corner-shape: round;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.hidden {
+  display: none;
+}
+
+
+/* ---------- the project view switch ---------- */
+
+.search {
+  width: 260px;
+  max-width: 100%;
+}
+
+.tabPanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lfs-section-gap);
+  min-width: 0;
+}
+
+.refusalBar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px;
+  border-radius: var(--lf-radius-control);
+  background: var(--lf-tone-danger-bg);
+}
+
+/* ---------- Store rows ---------- */
+
+.cardSub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.dotSep {
+  color: var(--dsw-alias-label-caption);
+}
+
+.cardEmpty {
+  margin: 0;
+  padding: 12px 16px 16px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+/* ---------- jobs ---------- */
+
+.job {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 12px;
+  border-radius: var(--lf-radius-control);
+  background: var(--dsw-alias-bg-module-platform);
+}
+
+.job[data-compact] {
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--lf-radius-control);
+}
+
+.job[data-compact] .jobLine {
+  flex-wrap: nowrap;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.job[data-compact] .jobTitle {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* several Add projects: one panel, a line each (InitList) */
+.initList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--lf-radius-control);
+  background: var(--dsw-alias-bg-module-platform);
+}
+
+.initListHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 28px;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.initListTitle {
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.initRows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.initRow {
+  display: grid;
+  grid-template-columns: minmax(96px, 1.2fr) minmax(0, 2fr) 120px 48px 22px;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+  font-size: 12px;
+  line-height: 16px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+
+.initRow[data-state='failed'] .initRowStatus {
+  color: var(--lf-tone-danger-fg);
+}
+
+.initRow > :last-child {
+  justify-self: end;
+}
+
+.initRowName {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.initRowStore {
+  overflow: hidden;
+  font-weight: 400;
+  color: var(--dsw-alias-label-tertiary);
+  text-overflow: ellipsis;
+}
+
+.initRowStatus {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--dsw-alias-label-secondary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.initRowBar {
+  display: block;
+  min-width: 0;
+}
+
+.initRow .jobPct {
+  text-align: right;
+}
+
+@media (max-width: 640px) {
+  .initRow {
+    grid-template-columns: minmax(0, 1fr) 64px 40px 22px;
+  }
+
+  .initRowStatus {
+    display: none;
+  }
+}
+
+.job[data-state='failed'] {
+  background: var(--lf-tone-danger-bg);
+}
+
+.jobLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.jobTitle {
+  font-weight: 500;
+}
+
+.jobMeta {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.jobEnd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.jobPct {
+  flex: none;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.jobCompactMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.jobCompactMeta > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jobCompactMeta > span:last-child {
+  flex: none;
+}
+
+.jobError {
+  margin: 0;
+  font-size: 14px;
+  line-height: 18px;
+  color: var(--lf-tone-danger-fg);
+  overflow-wrap: anywhere;
+}
+
+.jobError code {
+  font-family: var(--dsw-font-s-14-font-family, inherit);
+  font-size: 12px;
+}
+
+/* ---------- rows, tables ---------- */
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px 16px;
+}
+
+.row + .row {
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.rowMain {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.rowTitle {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.rowSub {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.tableCard {
+  overflow: hidden;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.table th {
+  padding: 12px 16px 8px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-tertiary);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.table thead th {
+  padding: 8px 16px 8px;
+  line-height: 16px;
+  font-weight: 400;
+}
+
+.table td {
+  padding: 12px 16px;
+  vertical-align: middle;
+}
+
+.table tbody tr + tr td {
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+
+.num {
+  text-align: right !important;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .wide {
+    display: none;
+  }
+}
+
+.rowLink {
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .rowLink:hover td {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.rowButton {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.chevronCell {
+  width: 24px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.actionsCell {
+  white-space: nowrap;
+  text-align: right;
+}
+
+.actionsCell > * + * {
+  margin-left: 8px;
+}
+
+.twoCol {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px 20px;
+}
+
+@media (max-width: 960px) {
+  .twoCol {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.cardNote {
+  margin: 0;
+  padding: var(--lfs-card-padding, 16px);
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.sectionNote {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.danger {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: var(--lfs-card-padding, 16px);
+}
+
+.dangerText {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dangerTitle {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--lf-tone-danger-fg);
+}
+
+/* ---------- doctor findings ---------- */
+
+.findings {
+  display: flex;
+  flex-direction: column;
+}
+
+.findingsHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 12px 16px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  font-size: 14px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.findingsTitle {
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.finding {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 16px;
+}
+
+.finding + .finding {
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.findingTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.findingEntity {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.findingMessage {
+  font-size: 14px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.findingFix {
+  font-family: var(--dsw-font-s-14-font-family, inherit);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- project page ---------- */
+
+.projectPage {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.fillPanel {
+  height: var(--lfs-fill-height, max(360px, calc(100vh - 156px)));
+}
+
+/* ---------- dialogs ---------- */
+
+.modal {
+  /* the shared dialog frame (ui/dialog.module.css) sizes the card; a long
+     Store or bucket name in the title wraps there instead of widening it */
+  min-width: 0;
+}
+
+/* The dialog's body (DialogFrame's bodyClassName): it scrolls between the head
+   and the foot, which stays in view, so a long form (Connect a database) stays
+   reachable on a phone. */
+.modalContent {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.form input::placeholder {
+  color: var(--dsw-alias-label-secondary);
+  opacity: 1;
+}
+
+.modalFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 12px;
+  width: 100%;
+}
+
+.modalHint {
+  min-width: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+/* a refusal as one line (FormModal renderError): LayerFS's words are its title */
+.modalError {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--lf-tone-danger-fg);
+  font-size: 14px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.modalActions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
+.monoInput input {
+  font-family: var(--dsw-font-s-14-font-family, inherit);
+  font-size: 14px;
+}
+
+.noShrink {
+  flex: none;
+}
+
+.formNote,
+.progressLine {
+  margin: 0;
+  font-size: 14px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.progressLine {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+
+/* the password row: the input beside the how-toggle, which wraps under it
+   when the two do not fit */
+.passwordRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.passwordInput {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(var(--tile-count, 2), minmax(0, 1fr));
+  gap: 8px;
+}
+
+.tile {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--lf-radius-control);
+  background: none;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tile[data-checked] {
+  border-color: var(--dsw-alias-state-business-primary);
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 6%, transparent);
+  box-shadow: inset 0 0 0 0.5px var(--dsw-alias-state-business-primary);
+}
+
+.tile[aria-disabled] {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+@media (hover: hover) {
+  .tile:hover:not([data-checked]):not([aria-disabled]) {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.tile:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
+.tileIcon {
+  display: inline-flex;
+  flex: none;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.tileText {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tileLabel {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.tileBody {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.choiceList {
+  display: flex;
+  flex-direction: column;
+  max-height: 200px;
+  overflow: auto;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--lf-radius-control);
+}
+
+.choiceRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 0;
+  background: none;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.choiceRow + .choiceRow {
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.choiceRow[data-checked] {
+  background: var(--dsw-alias-interactive-bg-active);
+}
+
+.choiceRow:disabled {
+  color: var(--dsw-alias-label-tertiary);
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .choiceRow:hover:not([data-checked]):not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.radio {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: 50%;
+  corner-shape: round;
+}
+
+.choiceRow[data-checked] .radio {
+  border: 4px solid var(--dsw-alias-state-business-primary);
+}
+
+.choiceMain {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--dsw-font-s-14-font-family, inherit);
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.choiceMeta {
+  flex: none;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.textLink {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--dsw-alias-link);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .textLink:hover {
+    text-decoration: underline;
+  }
+}
+
+.textLink:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-link));
+  outline-offset: 1px;
+  border-radius: var(--lf-radius-token);
+}
+
+.choiceEmpty {
+  margin: 0;
+  padding: 12px;
+  font-size: 14px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+/* ---------- shell: the navigation bar over one page ---------- */
+
+.navArea {
+  flex: none;
+  container-type: inline-size;
+}
+
+.shell {
+  font-family: var(--dsw-font-s-14-font-family, inherit);
+  /* Embedded DSH viewers read this token for their language and code labels. */
+  --ds-font-family-code: var(--dsw-font-s-14-font-family);
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--dsw-alias-label-primary);
+}
+
+.shell > .refusalBar,
+.shell > .doctorBar {
+  margin: 12px 16px 0;
+}
+
+.doctorBar:empty {
+  display: none;
+}
+
+.panels {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.tabBody {
+  position: absolute;
+  inset: 0;
+}
+
+/* ---------- pane bar: the top of an editor tab ---------- */
+
+.paneBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-height: 32px;
+  padding-top: var(--lfs-page-top-inset);
+}
+
+.paneBarMeta {
+  display: flex;
+  flex: 1 1 240px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.paneBarMeta > .cardSub {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.paneBarActions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.paneIconButton {
+  width: 28px;
+  min-width: 28px;
+  padding: 0;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* ---------- Store page (laid out like a machine's tab) ---------- */
+
+/* The facts under the head: label above value, between hairlines. */
+.factStrip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 40px;
+  margin: 0;
+  padding: 12px 0;
+  border-block: 0.5px solid var(--dsw-alias-border-l2);
+  font-variant-numeric: tabular-nums;
+}
+
+.factStrip > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.factStrip dt {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.factStrip dd {
+  margin: 0;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Projects beside backups and earlier operations. */
+.storeBoard {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  overflow: hidden;
+}
+
+.storeAside {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-left: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.storePane {
+  min-width: 0;
+  padding: 12px 16px 12px;
+}
+
+.storeAside > .storePane + .storePane {
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.paneHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  margin-bottom: 4px;
+}
+
+.paneTitle {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.paneCount {
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.paneSpacer {
+  flex: 1;
+}
+
+.paneSearch {
+  width: 180px;
+  max-width: 100%;
+}
+
+.paneLines {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.paneLines > li + li {
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.paneLine {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  min-height: 36px;
+  margin: 0 -8px;
+  width: calc(100% + 16px);
+  padding: 8px;
+  border: 0;
+  border-radius: var(--lf-radius-control);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .paneLine:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+
+  .paneLine:hover .paneLineChevron {
+    color: var(--dsw-alias-label-secondary);
+  }
+}
+
+.paneLine:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-alias-link);
+  outline-offset: -1px;
+}
+
+.paneLineIcon {
+  display: inline-flex;
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.paneLineName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.paneLineMeta {
+  flex: none;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.paneLineChevron {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.paneJobs .row {
+  padding: 8px 0;
+}
+
+.paneEmpty {
+  margin: 0;
+  padding: 4px 0;
+  font-size: 14px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+@media (max-width: 860px) {
+  .storeBoard {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .storeAside {
+    border-left: 0;
+    border-top: 0.5px solid var(--dsw-alias-border-l2);
+  }
+}
+
+/* a project whose Store is broken (F4): the word (LayerFS's sentence as its tip) and its fix */
+.storeBroken {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 16px;
+  padding: 12px;
+  border-radius: var(--lf-radius-control);
+  background: var(--dsw-alias-bg-module-platform);
+}
+.storeBrokenWord {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 14px;
+  line-height: 18px;
+  color: var(--lf-tone-danger-fg);
+}
+
+/* the login's two inputs, each under its own label */
+.passwordPart {
+  display: flex;
+  flex: 1 1 180px;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.passwordLabel {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-secondary);
+}
+.passwordPart .passwordInput {
+  flex: none;
+  width: 100%;
+  /* the input's own padding and border inside the column (R1 F5: the password field overran it) */
+  box-sizing: border-box;
+  max-width: 100%;
+}
+.passwordPart .passwordInput input {
+  min-width: 0;
+  width: 100%;
+}
+
+/* Rotate password: one card-row per Store with per-address results inline */
+.rotateChecks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rotateCheck {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--lf-radius-control);
+  background: var(--dsw-alias-bg-module-platform);
+  min-width: 0;
+}
+.rotateCheck[data-failed] {
+  border-color: var(--lf-tone-danger-border);
+}
+.rotateCheckHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* LayerFS fix block under a URL naming a login (#200); borderless strip to avoid nested-card depth */
+.loginFixBox {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border-radius: var(--lf-radius-control);
+  background: var(--dsw-alias-bg-module-platform);
+}
+.loginFixHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.loginFixLabel {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+.loginFixCode {
+  font-family: var(--dsw-font-s-14-font-family, inherit);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: break-word;
+  word-break: break-word;
+  white-space: pre-wrap;
+  user-select: all;
+}
+
+/* Inline Linux localhost warning with one-click replacement (#201) */
+.localhostRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  width: 100%;
+  font-size: 14px;
+  line-height: 18px;
+}
+.localhostText {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.rotateStore {
+  font-family: var(--dsw-font-s-14-font-family, inherit);
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+.rotateVerdict {
+  margin-inline-start: auto;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-secondary);
+}
+.rotateVerdict[data-tone='danger'] {
+  color: var(--lf-tone-danger-fg);
+  font-weight: 500;
+}
+.rotateVerdict[data-tone='warning'] {
+  color: var(--lf-tone-warning-fg);
+  font-weight: 500;
+}
+.rotateSides {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 8px 0 0 16px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+  list-style: none;
+}
+.rotateSide {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  row-gap: 4px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--dsw-alias-label-secondary);
+}
+.rotateSidePlace {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+.rotateSideTag {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+.rotateSideHost {
+  font-family: var(--dsw-font-s-14-font-family, inherit);
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+.rotateSideStatus {
+  margin-inline-start: auto;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+.rotateSideStatus[data-tone='danger'] {
+  color: var(--lf-tone-danger-fg);
+}
+.rotateDetail {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* Touch: 12px floor on the small state words, and thumb-sized dialog actions. */
+@media (pointer: coarse), (max-width: 834px) {
+  .sessionTag,
+  .rotateSideTag,
+  .rotateSideHost,
+  .rotateSidePlace {
+    font-size: 12px;
+  }
+
+  .modalActions > button,
+  .modalFooter > button {
+    min-height: var(--lfs-tap, 44px);
+  }
+}
+
+/* Touch: a dialog's close, its fields and its actions are thumb targets, and
+   an input's text stays at 16px so iOS does not zoom the page on focus. */
+@media (pointer: coarse), (max-width: 834px) {
+  .modal :global(button) {
+    min-height: var(--lfs-tap, 44px);
+  }
+
+  .modal :global(button[aria-label]) {
+    min-width: var(--lfs-tap, 44px);
+  }
+
+  /* a text field (TextField's Input wrapper, our class) */
+  .fieldInput.fieldInput {
+    height: var(--lfs-tap, 44px);
+  }
+
+  .fieldInput input {
+    font-size: 16px;
+  }
+
+  .storeDetailsSummary {
+    min-height: var(--lfs-tap, 44px);
+    padding-block: 8px;
+  }
+
+  .paneIconButton {
+    width: var(--lfs-tap, 44px);
+    min-width: var(--lfs-tap, 44px);
+    height: var(--lfs-tap, 44px);
+  }
+
+  .paneBarActions > button,
+  .paneBarActions > a {
+    min-height: var(--lfs-tap, 44px);
+  }
+
+  .paneBarActions :global(button) {
+    min-height: var(--lfs-tap, 44px);
+  }
+
+  .job :global(button) {
+    min-height: var(--lfs-tap, 44px);
+  }
+}
+
+/* A phone: a table becomes a stack of cards. Each body is a card, each row a
+   block of label/value lines (the cell's data-label carries the desktop
+   heading), and the row's actions keep a full-width line of their own. */
+@media (max-width: 640px) {
+  .tableCard {
+    overflow: visible;
+    border: 0;
+    background: transparent;
+  }
+
+  .table {
+    display: block;
+    width: 100%;
+    font-size: 14px;
+  }
+
+  .table thead {
+    display: none;
+  }
+
+  .table tbody {
+    display: block;
+    margin-bottom: 12px;
+    overflow: hidden;
+    border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+    border-radius: var(--lf-radius-card);
+    background: var(--dsw-alias-bg-base);
+  }
+
+  .table tbody:last-child {
+    margin-bottom: 0;
+  }
+
+  .table tbody tr {
+    display: block;
+    padding: 12px 16px;
+  }
+
+  .table tbody tr + tr {
+    border-top: 0.5px solid var(--dsw-alias-border-l2);
+  }
+
+  .table tbody tr + tr td,
+  .table tbody tr td {
+    border-top: 0;
+  }
+
+  .table td {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 28px;
+    padding: 4px 0;
+    text-align: start;
+  }
+
+  .table td[data-label]::before {
+    content: attr(data-label);
+    flex: none;
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--dsw-alias-label-tertiary);
+  }
+
+  .table td > * {
+    min-width: 0;
+  }
+
+  .table td[data-card-title] {
+    display: block;
+    padding-bottom: 8px;
+    font-size: 14px;
+    font-weight: 500;
+  }
+
+  .table td[data-card-title]::before {
+    display: none;
+  }
+
+  .table td[data-card-title] .mono,
+  .table td.mono {
+    overflow-wrap: anywhere;
+  }
+
+  .table .wide {
+    display: flex;
+  }
+
+  .table .num {
+    text-align: start !important;
+  }
+
+  .table .actionsCell {
+    justify-content: flex-end;
+    gap: 8px;
+    padding-top: 8px;
+  }
+
+  .table .actionsCell:empty {
+    display: none;
+  }
+
+}
+
+/* Touch: a bucket or backup file's rows are entered through their names, so
+   each name link is a row-sized target, not a 20px line. */
+@media (pointer: coarse), (max-width: 834px) {
+  .table :global(button) {
+    min-width: var(--lfs-tap, 44px);
+    min-height: var(--lfs-tap, 44px);
+  }
+
+  .dangerRow {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .dangerRow :global(button) {
+    min-height: var(--lfs-tap, 44px);
+  }
+}
+
+/* A phone: a long database target, id or path in a Store's family line wraps
+   instead of running out of the card. */
+@media (max-width: 640px) {
+  .cardSub .mono {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}
+
+:where(.shell, .modal) :where(code, pre, kbd, samp, input, textarea, select, button) {
+  font-family: var(--dsw-font-s-14-font-family, inherit);
+}
+
+/* ---------- busy button label (parts.tsx BusyLabel) ---------- */
+
+.busyLabel {
+  display: inline-grid;
+}
+
+.busyLabel > span {
+  display: inline-flex;
+  grid-area: 1 / 1;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  white-space: nowrap;
+  visibility: hidden;
+}
+
+.busyLabel > span[data-shown] {
+  visibility: visible;
+}
+
+/* a page's placeholder card while its Stores are read */
+.skeletonPad {
+  padding: 16px;
+}
+
+/* the project's figures beside its actions (Store · size · saves), in place of a Stats tab (2026-12-11) */
+.projectMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-inline-end: 4px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.projectMetaStore {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.projectMetaStore:hover { color: var(--dsw-alias-label-primary); text-decoration: underline; }
+.projectMetaStore:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+  border-radius: var(--lf-radius-token);
+}
+
+/* A machine's Workspaces tab (MachineWorkspaces.tsx): the project IDE, filling the tab */
+.machineIde { display: flex; flex-direction: column; min-height: 520px; height: calc(100vh - 190px); }
+.machineIde > * { flex: 1; min-height: 0; }
+.machineIdeEmpty { margin: auto; color: var(--dsw-alias-label-secondary); font-size: 14px; }
+.placeMount {
+  display: block; width: 100%; padding: 8px 12px 8px 36px; border: 0; background: none; text-align: left;
+  font: inherit; font-size: 12px; color: var(--dsw-alias-label-secondary); cursor: pointer; border-radius: var(--lf-radius-token);
+}
+.placeMount:hover:not(:disabled) { color: var(--dsw-alias-label-primary); }
+.placeMount:disabled { cursor: default; opacity: .6; }
+/* a create that failed, under its heading: why, then Retry and Dismiss */
+.placeFailed { display: flex; flex-direction: column; gap: 8px; padding: 4px 12px 8px 36px; }
+.placeFailedWhy { margin: 0; font-size: 12px; line-height: 16px; color: var(--lf-tone-danger-fg); overflow-wrap: anywhere; }
+.placeFailedActions { display: inline-flex; gap: 8px; }
+.placeCreating { padding: 4px 12px 8px 36px; }
+.placeMount:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: -2px; }
+
+/* A Store page's sections (StoreSummary.tsx): facts strip, projects table, Machine and Activity */
+.ssStrip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 4px 0 24px; padding: 0; }
+.ssCol { display: flex; flex-direction: column; gap: 8px; padding: 16px 20px; min-width: 0; }
+.ssCol + .ssCol { border-left: 0.5px solid var(--dsw-alias-border-l2); }
+.ssLabel { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.ssValue { display: inline-flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.ssSub { font-size: 12px; color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; }
+.ssCheck { margin-top: 4px; }
+.ssSection { margin-bottom: 24px; }
+.ssSectionTitle { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-size: 14px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.ssCount { font-size: 12px; font-weight: 400; color: var(--dsw-alias-label-secondary); }
+.spTable { min-width: 0; }
+.spHead, .spRow { display: grid; grid-template-columns: 1.4fr 1.6fr .6fr 1.2fr .8fr 32px; align-items: center; gap: 12px 24px; padding: 8px 0; }
+/* nothing of this Store is open anywhere: no Open in column (a column of blanks says nothing) */
+.spTable[data-open='none'] .spHead, .spTable[data-open='none'] .spRow { grid-template-columns: 2fr .6fr 1.2fr .8fr 32px; }
+.spHead { border-bottom: 0.5px solid var(--dsw-alias-border-l2); font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.spMark { display: inline-flex; flex: none; }
+.spIdent { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.spRow { box-sizing: border-box; min-height: 48px; border-top: 0.5px solid var(--dsw-alias-border-l2); font-size: 14px; }
+.spHead + .spRow { border-top: 0; }
+/* a row's ›, × show on hover or focus (always on touch) */
+.spGo { opacity: 0; }
+.spRow:focus-within .spGo { opacity: 1; }
+@media (hover: hover) { .spRow:hover .spGo { opacity: 1; } }
+@media (hover: none) { .spGo { opacity: 1; } }
+.spName { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.spGo { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 0; background: none; color: var(--dsw-alias-label-secondary); cursor: pointer; border-radius: var(--lf-radius-control); }
+.spGo:focus-visible, .ssLink:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
+.ssColumns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 24px; }
+@media (max-width: 900px) { .ssStrip, .ssColumns { grid-template-columns: minmax(0, 1fr); } .ssCol + .ssCol { border-left: 0; } }
+.ssPanel { display: flex; flex-direction: column; gap: 12px; padding: 16px 20px; min-width: 0; }
+.ssPanelHead .ssLink { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.ssPanelHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ssPanelTitle { margin: 0; font-size: 14px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.ssMachineRow { display: flex; align-items: center; gap: 12px; }
+.ssTile { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: var(--lf-radius-control); background: var(--dsw-alias-fill-secondary, transparent); flex: none; }
+.ssMachineText { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
+.ssMono { font-family: var(--dsw-font-s-14-font-family, inherit); font-size: 12px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.ssRule { width: 100%; margin: 4px 0; border: 0; border-top: 0.5px solid var(--dsw-alias-border-l2); }
+.ssList { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+.ssActivityRow { display: flex; justify-content: space-between; gap: 12px; }
+.ssBad { color: var(--lf-tone-danger-fg); }
+.ssLink { padding: 0; border: 0; background: none; font: inherit; color: var(--dsw-alias-label-primary); cursor: pointer; text-align: left; border-radius: var(--lf-radius-token); }
+@media (hover: hover) { .ssLink:hover { text-decoration: underline; } .spGo:hover { color: var(--dsw-alias-label-primary); } }
+
+/* Move / Push (dialogs.tsx PlaceDialog): three numbered steps */
+.mvSteps { display: flex; flex-direction: column; }
+.mvStep { display: flex; gap: 12px; padding: 16px 0; }
+.mvStep + .mvStep { border-top: 0.5px solid var(--dsw-alias-border-l2); }
+.mvStep[data-dim] { opacity: .45; }
+.mvNum { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 22px; height: 22px; border-radius: var(--lf-radius-pill); corner-shape: round; border: 0.5px solid var(--dsw-alias-border-l2); font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.mvNum[data-done] { background: var(--lf-tone-success-bg); color: var(--lf-tone-success-fg); border-color: transparent; }
+.mvBody { display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 0; }
+.mvHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mvTitle { margin: 0; font-size: 14px; font-weight: 500; color: var(--dsw-alias-label-primary); }
+.mvText { margin: 0; font-size: 14px; line-height: 20px; color: var(--dsw-alias-label-primary); }
+.mvMuted { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; }
+.mvHolders { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.mvHolder { display: flex; align-items: center; gap: 12px; padding: 12px 12px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--lf-radius-control); }
+.mvHolderMain { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; font-size: 14px; }
+.mvCards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.mvCard { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px 12px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--lf-radius-control); background: none; font: inherit; font-size: 14px; text-align: left; color: var(--dsw-alias-label-primary); cursor: pointer; }
+.mvCard[data-checked] { border: 1.5px solid var(--dsw-alias-state-business-primary); padding: 8px 12px; }
+.mvCard:disabled { cursor: default; opacity: .6; }
+.mvCard:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
+@media (hover: hover) { .mvCard:not(:disabled):hover { background: var(--dsw-alias-interactive-bg-hover); } }
+
+/* Store page in the machine page's shape (StorePage.tsx, 2026-12-11): a compact head, counted tabs, one panel */
+.stPage { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.stHead { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'tile ident actions'; align-items: center; column-gap: 16px; row-gap: 8px; padding: 24px 0 4px; }
+.stTile { grid-area: tile; align-self: start; display: inline-flex; align-items: center; justify-content: center; width: 56px; height: 56px; box-sizing: border-box; border: 0.5px solid var(--lf-tone-info-border); border-radius: var(--lf-radius-card); background: var(--lf-tone-info-bg); color: var(--lf-tone-info-fg); }
+.stTile[data-tone='danger'] { border-color: var(--lf-tone-danger-border); background: var(--lf-tone-danger-bg); color: var(--lf-tone-danger-fg); }
+.stIdent { grid-area: ident; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.stNameLine { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; min-width: 0; }
+.stName { margin: 0; font-size: 18px; line-height: 28px; font-weight: 600; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
+/* the head's state: a StateChip (dot and word, as machine and Sandbox rows) at the head's 14px */
+.stNameLine .stState { font-size: 14px; }
+.stSub { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; font-size: 14px; line-height: 20px; color: var(--dsw-alias-label-secondary); }
+.stActions { grid-area: actions; align-self: start; display: flex; align-items: center; gap: 8px; }
+.spNum { font-variant-numeric: tabular-nums; }
+.spNum { white-space: nowrap; }
+/* a phone: the name and its Size on one line, where it is open and its last change under them (the columns'
+   32 px gaps left the name no room: one letter a line) */
+@media (max-width: 640px) {
+  .spHead { display: none; }
+  .spRow, .spTable[data-open='none'] .spRow { grid-template-columns: minmax(0, 1fr) auto 28px; gap: 4px 12px; padding: 12px 8px; }
+  .spRow > .spOpen, .spRow > .spLast { grid-column: 1 / -1; order: 1; padding-left: 32px; }
+  .spRow > [data-col='branches'] { display: none; }
+  .spOpen:empty { display: none; }
+}
+.stEmpty { display: flex; align-items: center; gap: 12px; margin: 0; padding: 24px; font-size: 14px; color: var(--dsw-alias-label-tertiary); }
+@media (hover: hover) { .spRow:hover { background: var(--dsw-alias-interactive-bg-hover); } }
+@media (max-width: 760px) { .stHead { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'tile ident' 'actions actions'; } }
+
+/* the Usage card's Details (StoreSummary.tsx StoreUsage): the Size and its parts, then the packed data by what wrote it */
+.suPanel { display: flex; flex-direction: column; gap: 24px; }
+.suSection { display: flex; flex-direction: column; gap: 12px; }
+.suHead { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.suHead h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.suHead strong { font-size: 14px; font-weight: 600; color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; }
+.suBar { display: flex; gap: 2px; height: 8px; border-radius: var(--lf-radius-pill); corner-shape: round; overflow: hidden; }
+.suBar > i, .suLegend i { display: block; min-width: 2px; background: var(--lf-tone-info-dot); }
+.suBar > i[data-part='metadata'], .suLegend [data-part='metadata'] i { opacity: .55; }
+.suBar > i[data-part='free'], .suLegend [data-part='free'] i { opacity: .2; }
+.suBar > i[data-part='wal'], .suLegend [data-part='wal'] i { background: var(--dsw-alias-label-tertiary); opacity: .4; }
+.suLegend { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0; padding: 0; list-style: none; font-size: 14px; color: var(--dsw-alias-label-secondary); }
+.suLegend li { display: inline-flex; align-items: center; gap: 8px; }
+.suLegend i { width: 8px; height: 8px; border-radius: 50%; corner-shape: round; }
+.suLegend b, .suRows b { font-weight: 500; color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; }
+.suRows { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: 14px; color: var(--dsw-alias-label-secondary); }
+.suRows li { display: flex; justify-content: space-between; gap: 16px; }

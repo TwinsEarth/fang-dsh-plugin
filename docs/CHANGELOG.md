@@ -1,3 +1,33 @@
+## v3.13.8（2026-12-29）
+**主题：新增 `dsh-layerfs` 子插件（默认关闭），适配 DSH v0.4.0-rc.1（workspace v3 + sandbox-policy）**
+
+### 变更
+- 新增子插件 `@twinsearth/dsh-layerfs@0.1.1`（上游 `Ephemeral-AI-Lab/dsh-layerfs` commit `7aa9eaa`，MIT，vendored 到 `layerfs/`）：
+  - 适配 DSH 0.4：`layerfs/src/host/sessions/service.ts` 不再假设 `Workspace.path`，兼容 `workspace.defaultEnvironmentId` → `registry.environments.get(id).resources[0].path`；0.3 仍读 `w.path`。
+  - `layerfs/package.json`：`engines.dsh` 放宽为 `>=0.3.0-rc.1 <0.5.0`；peer/dev 依赖对齐 0.4.0-rc.1；补 `LICENSE`；`lib/{index,client,sandbox-policy}.js` 为适配 0.4 后重新构建产物。
+  - `@twinsearth/dsh-layerfs@0.1.1` 作为 fang 的 `optionalDependencies` + `bundledDependencies`，随 fang tarball 内嵌在 `node_modules/@twinsearth/dsh-layerfs/`（不单独发 npm 包）；`cordis.patch.yml` 新增 `layerfs` 行，**默认 `disabled: true`**。启用方式：在 `$DSH_HOME/cordis.patch.yml` 或 profile 补丁加 `- id: layerfs` + `disabled: false`。
+  - 新增托管行 `fang-layerfs-sandbox-policy`（`src/plugins/layerfs-sandbox-policy.mjs`）：替换 dsh-base stock `sandbox-policy` 行，始终注册 sandbox 策略；layerfs 启用时用其 `LayerfsSandboxPolicy` 子类追加 LayerFS home 可写目录，关闭或 `dsh-layerfs` 不可用时退化为 stock 策略。
+  - `package.json` 增补 `peerDependencies["@deepseek-ai/dsh-sandbox-policy"]`（`>=0.3.0-rc.1 <0.5.0`）让 DSH 0.4 运行时解析器把 stock 策略包路由给 fang。
+- 适配 DSH 0.4 workspace 存储域 v3（`workspace.json` 的 `unit.version=3`，目录改存 `tables.environments[defaultEnvironmentId].resources[0].path`，工作区记录无 `path`）：
+  - `src/lib/session-format.mjs`：新增 `workspaceDomainIsV3`、`workspaceRecordPath`、`ensureWorkspaceDocShape`、`putWorkspaceRecord`、`setWorkspaceRecordPath`、`deleteWorkspaceRecord`；`parseWorkspaceIndex` 统一从 v2/v3 取目录。
+  - `src/lib/fork-sessions.mjs`、`src/lib/lsp-provider.mjs`、`src/lib/workspace-mapping.mjs`、`src/plugins/session-sync.mjs` 改用 helper；v2 输入仍写回 v2 形状，v3 输入保持 v3。
+  - `src/plugins/orchestrator.mjs`：`importSessionIntoFork`、`exportTask`、`mergeWorkspaceIndexFor` 兼容 v3（母体/目标任一是 v3 即生成 v3 文档并维护 environments）。
+- 发布打包：`tools/release/build.mjs` 将 `layerfs/` 的 7 个发布文件复制进 staged `node_modules/@twinsearth/dsh-layerfs/` 并纳入 tarball/manifest；`tools/release/allowlist.mjs` 与 `src/lib/main-gate.mjs` 允许 `bundledDependencies` 路径；`tools/release/package-smoke.mjs` 新增内嵌包检查并更新行数断言（20 个 insert 行 + 1 个 sandbox-policy disable）。
+- 版本钉：`package.json`、`package-lock.json`、`src/kernel/types.mjs`、`test/kernel.test.mjs`、`test/plugins-shape.test.mjs`、`test/role-extensions.test.mjs`、`README.md`。
+
+### 新增测试
+- `test/workspace-v3.test.mjs`：5 条（v3 解析、put 保持 v3/写 environments、改路径/删孤立 environment、v2 不升级、`migrateForkWorkspace` 迁移保留 v3 与 `workspaceMapping`）。
+
+### 验证
+- 定向测试：195/195 pass；新增 `test/workspace-v3.test.mjs` 5/5 pass。
+- 全量测试、真实 DSH 0.4.0-rc.1 e2e（126/126）与 profile 实机验证、门禁、构建与三方发布记录见 `docs/AUDIT-v3.13.8.md` 与 `docs/RELEASE-v3.13.8.md`。
+
+### 边界
+- `dsh-layerfs` 默认关闭，不改变未启用用户的 stock 沙箱行为；不触碰真实 DSH profile、TOFUTURE 数据或 GitHub 其他仓库。
+- 上游 `dsh-layerfs` 的 Playwright 浏览器测试因 vm 缺少 `/opt/vm/preinstall/ms-playwright/...` 可执行文件有 1 个环境性失败；真实 DSH 0.4 Web UI 已在 chromium 中验证 LayerFS 页面加载。
+
+---
+
 ## v3.13.7（2026-12-28）
 **主题：修两块 v3.13.6 现场回归 —— 母体补丁带冒号 YAML 键解析失败（生成元主失败 / 元主合并冲突）与 Windows `__COMPAT_LAYER` 导致托管浏览器 CDP 超时（分身未能打开）**
 

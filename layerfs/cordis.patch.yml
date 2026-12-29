@@ -1,0 +1,31 @@
+# dsh-layerfs bundle layer, applied after dsh-base and dsh-web-app.
+#
+# Every conversation is an ordinary DSH session: it belongs to a DSH workspace,
+# runs whatever preset the person picks and keeps DSH's own tools. A session is
+# bound to the LayerFS projects its own calls use
+# (docs/specs/sessions-bind-by-use.md). The plugin adds no preset and no skill:
+# how to work in LayerFS is LayerFS's own skill, `develop-in-layerfs`.
+#
+# - `layerfs`: the plugin (host services + browser half). Its state is the DSH
+#   x LayerFS home `<folder>/dsh` and LayerFS's home is `<folder>` (the LayerFS
+#   folder, default ~/.layerfs; docs/specs/layerfs-folder.md). An older
+#   `$DSH_HOME/layerfs` is moved there on first start.
+# - Session persistence is DSH's stock row, unchanged: every conversation log
+#   lives in DSH's store. The plugin keeps only its records (receipts,
+#   checkpoints, the projects a session is bound to) in <state>/sessions/<id>/
+#   (docs/specs/stock-session-logs.md).
+# - `sandbox-policy` is replaced by a subclass that resolves every session as
+#   the stock policy does (its selected workspace folder is the write root) and
+#   adds the LayerFS home paths `$DSH_LAYERFS_CLI` writes under workspace-write.
+- id: sandbox-policy
+  disabled: true
+- insert:
+    - id: layerfs
+      name: '@twinsearth/dsh-layerfs'
+      config:
+        checkpoints: turn
+    - id: layerfs-sandbox-policy
+      name: '@twinsearth/dsh-layerfs/sandbox-policy'
+      config:
+        mode: !!js process.env.DSH_PERMISSION_MODE ?? 'workspace-write'
+        workspaceRoot: !!js process.cwd()

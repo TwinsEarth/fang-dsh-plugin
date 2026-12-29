@@ -70,6 +70,25 @@ for (const rel of files) {
   }
 }
 
+// v3.13.8：dsh-layerfs 子插件作为 bundledDependency 内嵌到 fang tarball 的
+// package/node_modules/@twinsearth/dsh-layerfs（无需单独发布 npm 包）；DSH 0.4 的
+// 运行时解析器按 fang 的 optionalDependencies 从该嵌套目录接管 row/client。
+const LAYERFS_NAME = '@twinsearth/dsh-layerfs'
+const LAYERFS_FILES = ['package.json', 'cordis.patch.yml', 'README.md', 'LICENSE', 'lib/index.js', 'lib/client.js', 'lib/sandbox-policy.js']
+const layerfsPkg = readJson('layerfs/package.json')
+if (layerfsPkg.name !== LAYERFS_NAME || !(pkg.bundledDependencies ?? []).includes(LAYERFS_NAME)) {
+  console.error(`FAIL bundled ${LAYERFS_NAME} misconfigured: layerfs pkg=${layerfsPkg.name} bundled=${JSON.stringify(pkg.bundledDependencies ?? [])}`)
+  process.exit(1)
+}
+for (const rel of LAYERFS_FILES) {
+  const src = path.join(ROOT, 'layerfs', rel)
+  if (!fs.existsSync(src)) { console.error(`FAIL bundled ${LAYERFS_NAME} missing file: ${rel}`); process.exit(1) }
+  const dest = path.join(pkgDir, 'node_modules', ...LAYERFS_NAME.split('/'), rel)
+  fs.mkdirSync(path.dirname(dest), { recursive: true })
+  fs.copyFileSync(src, dest)
+  files.push(`node_modules/${LAYERFS_NAME}/${rel}`)
+}
+
 // v3.0.10：发布包必须保留 dsh.client —— Web 端「瓮城」主面板由 client half 提供；
 // 桌面壳复用同一 ./client 入口。删掉它会让 npm 安装只剩设置页入口（v3.0.9 事故）。
 const stagedDsh = pkg.dsh && typeof pkg.dsh === 'object' ? { ...pkg.dsh } : {}
@@ -111,8 +130,13 @@ fs.rmSync(tarFileList, { force: true })
 if (tgz.status !== 0) { console.error('FAIL tar: ' + (tgz.stderr || tgz.stdout)); process.exit(1) }
 const entries = readTarEntries(tarball)
 if (!entries.includes('package/package.json')) { console.error('FAIL tarball missing package/package.json'); process.exit(1) }
-if (entries.some((e) => e.startsWith('package/dist/') || e.startsWith('package/node_modules/'))) {
-  console.error('FAIL tarball contains dist/ or node_modules/')
+const bundledPrefix = `package/node_modules/${LAYERFS_NAME}/`
+if (entries.some((e) => e.startsWith('package/dist/') || (e.startsWith('package/node_modules/') && !e.startsWith(bundledPrefix)))) {
+  console.error('FAIL tarball contains dist/ or unbundled node_modules/')
+  process.exit(1)
+}
+if (!entries.includes(`${bundledPrefix}package.json`)) {
+  console.error(`FAIL tarball missing bundled ${LAYERFS_NAME}/package.json`)
   process.exit(1)
 }
 if (entries.some((e) => /(^|\/)\._|(^|\/)\.DS_Store$/.test(e))) {
