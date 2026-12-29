@@ -1,3 +1,24 @@
+## v3.13.9（2026-12-30）
+**主题：适配官方 DSH v0.4.0-rc.2 与 TwinsEarth Harness 3.4.5（修复分身 `fork-adapter-unavailable`）**
+
+### 变更
+- `src/plugins/forker.mjs`：`buildForkChildEnv()` 白名单放行非机密变量 `DSH_PLATFORM_VERSION`。Harness 3.4.x 的产品版本（如 `3.4.5`）与内置 DSH 平台版本（`0.4.0-rc.2`）不同，分身此前丢失该变量后，插件兼容性检查回退到 `3.4.5`，把声明 `>=0.3.0-rc.1 <0.5.0` 的 `@twinsearth/fang-dsh-plugin` 判定为不兼容并跳过加载，导致 `/fang/*` 路由 404 与 `fork-adapter-unavailable`。
+- `tools/release/build.mjs`：发布构建 `stagedPkg.engines` 保留仓库根 `package.json` 的 `engines.dsh`（原实现写死仅 `{node: '>=22'}`，导致已发布包丢失 `engines.dsh`）；发布包 manifest 现同时含 `engines.node` 与 `engines.dsh: ">=0.3.0-rc.1 <0.5.0"`。
+- `test/security-hardening.test.mjs`：新增回归测试，确认 `DSH_PLATFORM_VERSION` 传给分身，同时继续拒绝继承 `DSH_CLIENT_VERSION` / API key / adapter token 等非白名单变量。
+- 版本钉：`package.json`、`package-lock.json`、`src/kernel/types.mjs`、`test/kernel.test.mjs`、`test/plugins-shape.test.mjs`、`test/role-extensions.test.mjs`、`test/install-docs.test.mjs`、`README.md`。
+
+### 兼容性与验证
+- 官方 `deepseek-ai/deepseek-harness` `dsh-v0.4.0-rc.2` 为问题修复版本（write/apply_patch 新建文件 0644、已结束/手动停止轮次的分叉按钮），无破坏性接口变更；插件 `engines.dsh` 与 `@deepseek-ai/dsh-sandbox-policy` 兼容范围 `>=0.3.0-rc.1 <0.5.0` 已覆盖 `0.4.0-rc.2`。
+- 定向测试：`security-hardening` + `forker` + `forker-profile-compat` → 39/39 pass。
+- 真实 Harness 3.4.5（内置官方 DSH 0.4.0-rc.2）隔离 `DSH_HOME` 实机验证：修复版创建分身成功、`adapter.ok=true`、`/fang/api/health` 200、分身环境含 `DSH_PLATFORM_VERSION=0.4.0-rc.2`、审计 `adapter-handshake ok`。
+- 详细审计与三方发布记录见 `docs/AUDIT-v3.13.9.md` 与 `docs/RELEASE-v3.13.9.md`。
+
+### 边界
+- 不改真实 DSH profile、TOFUTURE 数据或其他仓库；不改变白名单对机密变量的拒绝策略。
+- `@twinsearth/w2m-dsh-plugin`、`@openviking/dsh-memory-plugin` 等其他插件在 Harness 3.4.5 下的兼容跳过问题不在本轮范围。
+
+---
+
 ## v3.13.8（2026-12-29）
 **主题：新增 `dsh-layerfs` 子插件（默认关闭），适配 DSH v0.4.0-rc.1（workspace v3 + sandbox-policy）**
 

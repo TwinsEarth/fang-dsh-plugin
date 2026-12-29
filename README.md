@@ -1,5 +1,5 @@
 [![CI](https://github.com/TwinsEarth/fang-dsh-plugin/actions/workflows/ci.yml/badge.svg)](https://github.com/TwinsEarth/fang-dsh-plugin/actions/workflows/ci.yml)
-[![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.1-4D6BFE?logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-0.4.0--rc.2-4D6BFE?logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE-CORE)
 [![SDK: MIT](https://img.shields.io/badge/SDK-MIT-green.svg)](LICENSE-SDK)
 [![npm latest](https://img.shields.io/npm/v/@twinsearth/fang-dsh-plugin.svg?label=npm&color=red)](https://www.npmjs.com/package/@twinsearth/fang-dsh-plugin)
@@ -17,7 +17,7 @@ dsh plugin --profile web add @twinsearth/fang-dsh-plugin
 
 安装后重启 DSH 宿主，刷新页面即可看到「瓮城」入口。npm 包名：`@twinsearth/fang-dsh-plugin`。
 
-> 当前发布线：**v3.13.8**（2026-12-29，新增 `dsh-layerfs` 子插件（默认关闭，可在 profile 补丁中启用），适配 DSH 0.4.0-rc.1 的 workspace v3 存储域与沙箱策略。）
+> 当前发布线：**v3.13.9**（2026-12-30，适配官方 DSH 0.4.0-rc.2 与 TwinsEarth Harness 3.4.5：修复分身未继承 `DSH_PLATFORM_VERSION` 被兼容性检查跳过加载导致的 `fork-adapter-unavailable`，并让发布包保留 `engines.dsh`。）
 > [v3.8.2 数据根迁移](#升级到-v382数据根迁移必读) 与 [安装/升级向导](docs/INSTALL.md)。
 
 > Dsh-瓮城，诞生于一群热爱折腾、也被折腾过无数次的极客之手。

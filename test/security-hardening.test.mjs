@@ -58,6 +58,15 @@ test('B5: 派生 env 白名单不继承 API key / adapter token', () => {
   assert.equal(env.CUSTOM_TOKEN, undefined)
 })
 
+test('Harness 3.4.5: 派生 env 保留 DSH_PLATFORM_VERSION，供插件兼容性检查使用', () => {
+  const env = buildForkChildEnv({
+    PATH: '/usr/bin', DSH_PLATFORM_VERSION: '0.4.0-rc.2', DSH_CLIENT_VERSION: '3.4.5',
+  }, { DSH_FANG_ROLE: 'fork' })
+  assert.equal(env.DSH_PLATFORM_VERSION, '0.4.0-rc.2')
+  assert.equal(env.DSH_CLIENT_VERSION, undefined)
+  assert.equal(env.DSH_FANG_ROLE, 'fork')
+})
+
 function makeBundle(bundleDir, entries) {
   fs.mkdirSync(path.join(bundleDir, 'sessions'), { recursive: true })
   fs.writeFileSync(path.join(bundleDir, SYNC_MANIFEST), JSON.stringify({ version: 1, sessions: entries }), 'utf8')

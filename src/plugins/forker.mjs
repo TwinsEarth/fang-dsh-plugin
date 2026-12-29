@@ -345,6 +345,10 @@ export function buildForkChildEnv(base = process.env, overrides = {}) {
     'PROGRAMDATA', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'OS', 'NUMBER_OF_PROCESSORS',
     'PROCESSOR_ARCHITECTURE', 'USERNAME', 'USERDOMAIN', 'LANG', 'LC_ALL', 'TERM', 'SHELL',
     'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy',
+    // Harness 3.4.x 的产品版本（如 3.4.5）与内置 DSH 平台版本（如 0.4.0-rc.2）不同。
+    // 分身继承宿主注入的 DSH_PLATFORM_VERSION（非机密），插件兼容性检查才能按平台版本判定，
+    // 否则回退到运行版本 3.4.5，会把声明 <0.5.0 的插件 bundle 误判为不兼容并跳过加载。
+    'DSH_PLATFORM_VERSION',
   ]
   /** @type {Record<string,string>} */
   const env = {}

@@ -108,7 +108,7 @@ const stagedPkg = {
   repository: { type: 'git', url: 'git+https://github.com/TwinsEarth/fang-dsh-plugin.git' },
   homepage: 'https://github.com/TwinsEarth/fang-dsh-plugin#readme',
   bugs: { url: 'https://github.com/TwinsEarth/fang-dsh-plugin/issues' },
-  engines: { node: '>=22' },
+  engines: { ...(pkg.engines && typeof pkg.engines === 'object' ? pkg.engines : {}), node: '>=22' },
   bin: { fangctl: './tools/fangctl.mjs' },
   dsh: stagedDsh,
   files: undefined,
