@@ -1158,6 +1158,101 @@ test('orchestrator: 元主 Web 的插件设置在下一次开分身时被捕获�
   }
 })
 
+test('orchestrator: 元主 Web 插件/设置变更会触发复合 fingerprint 并按来源元主重派分身（回归：分身不同步更新）', async () => {
+  const webServer = makeWebServerStub()
+  const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'fang-source-sync-'))
+  const forker = makeFakeForker()
+  const ctx = makeCtx({ services: { [SERVICE.forker]: forker, webServer } })
+  const motherProfile = path.join(dataRoot, 'mother-profile')
+  fs.mkdirSync(path.join(motherProfile, 'node_modules', '@local', 'dsh-fang'), { recursive: true })
+  fs.writeFileSync(path.join(motherProfile, 'package.json'), JSON.stringify({ name: 'mother-probe', private: true }), 'utf8')
+  fs.writeFileSync(path.join(motherProfile, 'cordis.patch.yml'), '- insert: []\n', 'utf8')
+  try {
+    orchestrator.apply(ctx, {
+      dataRoot,
+      forksRoot: path.join(dataRoot, 'forks'),
+      profileTemplate: motherProfile,
+      routes: { enabled: true, prefix: '/fang' },
+      authToken: TEST_AUTH_TOKEN,
+    })
+    const mirror = ctx.get(SERVICE.mirror)
+    const svc = ctx.get(SERVICE.orchestrator)
+    const essence = mirror.createEssence({ name: '同步来源' })
+    const runtimeProfile = path.join(dataRoot, 'runtime', essence.id, 'home', 'profiles', 'essence-runtime')
+    const writeRuntime = ({ bundles, dependencies, patch, settings }) => {
+      fs.mkdirSync(path.join(runtimeProfile, 'settings'), { recursive: true })
+      fs.writeFileSync(path.join(runtimeProfile, 'package.json'), JSON.stringify({
+        name: 'essence-runtime', private: true, dependencies, dsh: { profile: { bundles } },
+      }, null, 2), 'utf8')
+      fs.writeFileSync(path.join(runtimeProfile, 'cordis.patch.yml'), JSON.stringify(patch, null, 2), 'utf8')
+      fs.writeFileSync(path.join(runtimeProfile, 'settings', 'general.yaml'), JSON.stringify(settings), 'utf8')
+      for (const [name, version] of Object.entries(dependencies)) {
+        const dir = path.join(runtimeProfile, 'node_modules', ...name.split('/'))
+        fs.mkdirSync(dir, { recursive: true })
+        fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name, version }), 'utf8')
+      }
+    }
+    const baseBundles = [
+      '@twinsearth/dsh-fang-node-compat',
+      '@deepseek-ai/dsh-base',
+      '@deepseek-ai/dsh-web-app',
+      '@twinsearth/fang-dsh-plugin',
+      '@twinsearth/w2m-dsh-plugin',
+    ]
+    const baseDeps = {
+      '@twinsearth/dsh-fang-node-compat': '0.1.2',
+      '@twinsearth/fang-dsh-plugin': FANG_VERSION,
+      '@twinsearth/w2m-dsh-plugin': '3.13.6',
+    }
+    const basePatch = [
+      { id: 'w2m-row', name: '@twinsearth/w2m-dsh-plugin', disabled: false },
+    ]
+    writeRuntime({ bundles: baseBundles, dependencies: baseDeps, patch: basePatch, settings: { language: 'zh-CN' } })
+
+    const created = await svc.createTask({ title: '同步分身', essenceId: essence.id })
+    assert.equal(created.ok, true)
+    const mergedProfile = path.join(dataRoot, 'essences', essence.id, 'merged', 'profile')
+    const firstProvision = forker.calls.provision.at(-1)
+    assert.equal(firstProvision.profileTemplate, mergedProfile)
+    assert.equal(firstProvision.cleanTemplate, false)
+    assert.equal(firstProvision.sourceDerived, true)
+    assert.equal(firstProvision.disableForkSeed, true)
+    assert.equal(firstProvision.nodeModulesSource, path.join(mergedProfile, 'node_modules'))
+    const task = svc.listTasks().find((item) => item.taskId === created.taskId)
+    const forkProfile = path.join(task.homeDir, 'profiles', task.profile)
+    assert.ok(fs.readFileSync(path.join(forkProfile, 'cordis.patch.yml'), 'utf8').includes('w2m-row'))
+
+    // 元主 Web 更新插件版本/新增插件，并原地修改已有 settings 文件（不新增/删除文件）。
+    const nextDeps = { ...baseDeps, '@twinsearth/ai-prison-dsh-plugin': '0.9.9' }
+    const nextBundles = [...baseBundles, '@twinsearth/ai-prison-dsh-plugin']
+    const nextPatch = [...basePatch, { id: 'ai-prison-row', name: '@twinsearth/ai-prison-dsh-plugin', disabled: false }]
+    writeRuntime({ bundles: nextBundles, dependencies: nextDeps, patch: nextPatch, settings: { language: 'en-US' } })
+    const provisionsBefore = forker.calls.provision.length
+    const opened = await svc.syncTaskOnOpen(task.taskId)
+    assert.equal(opened.synced, true)
+    assert.equal(opened.restarted, true, '元主设置/插件变化后必须重启并按新来源 profile 重派分身')
+    assert.equal(forker.calls.provision.length, provisionsBefore + 1)
+    const secondProvision = forker.calls.provision.at(-1)
+    assert.equal(secondProvision.profileTemplate, mergedProfile)
+    assert.equal(secondProvision.cleanTemplate, false)
+    assert.equal(secondProvision.sourceDerived, true)
+    assert.equal(secondProvision.disableForkSeed, true)
+    assert.equal(secondProvision.nodeModulesSource, path.join(mergedProfile, 'node_modules'))
+
+    const mergedPkg = JSON.parse(fs.readFileSync(path.join(mergedProfile, 'package.json'), 'utf8'))
+    assert.equal(mergedPkg.dependencies['@twinsearth/ai-prison-dsh-plugin'], '0.9.9')
+    assert.ok(mergedPkg.dsh.profile.bundles.includes('@twinsearth/ai-prison-dsh-plugin'))
+    assert.equal(JSON.parse(fs.readFileSync(path.join(mergedProfile, 'settings', 'general.yaml'), 'utf8')).language, 'en-US')
+
+    const forkPkg = JSON.parse(fs.readFileSync(path.join(forkProfile, 'package.json'), 'utf8'))
+    assert.equal(forkPkg.dependencies['@twinsearth/ai-prison-dsh-plugin'], '0.9.9')
+    assert.ok(forkPkg.dsh.profile.bundles.includes('@twinsearth/ai-prison-dsh-plugin'))
+    assert.equal(JSON.parse(fs.readFileSync(path.join(forkProfile, 'settings', 'general.yaml'), 'utf8')).language, 'en-US')
+  } finally {
+    cleanup(ctx, dataRoot)
+  }
+})
+
 test('orchestrator: 元主运行态缺包时从母体补 node_modules（回归：dsh-2xray 不可用）', async () => {
   const webServer = makeWebServerStub()
   const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'fang-rt-modules-'))

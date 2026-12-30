@@ -19,6 +19,7 @@ import {
   mergeOverlayPatchEntries,
   pickProfilePackage,
   planRuntimeModuleChanges,
+  runtimeCaptureSignature,
   stableStringify,
 } from '../src/lib/runtime-capture.mjs'
 
@@ -234,6 +235,28 @@ test('captureRuntimeProfileIntoEssence is a no-op without a runtime profile or m
     const manager = fakeEssenceManager(path.join(root, 'essences'))
     assert.equal(captureRuntimeProfileIntoEssence({ essenceManager: manager, essenceId: 'essence-x', runtimeProfileDir: path.join(root, 'nope') }).captured, false)
     assert.equal(captureRuntimeProfileIntoEssence({ essenceManager: null, essenceId: 'essence-x', runtimeProfileDir: root }).error, 'essence-manager-unavailable')
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('runtimeCaptureSignature detects same-length config edits and in-place settings edits', () => {
+  const root = tmpDir()
+  try {
+    const dir = path.join(root, 'essence-runtime')
+    writeJson(path.join(dir, 'package.json'), { name: 'aaaa', dependencies: { a: '1.0.0' } })
+    writeText(path.join(dir, 'cordis.patch.yml'), '[]\n')
+    writeText(path.join(dir, 'settings', 'general.yaml'), '{"language":"zh-CN"}\n')
+    const first = runtimeCaptureSignature(dir)
+    // same byte length, different content
+    writeText(path.join(dir, 'package.json'), '{"name":"bbbb","dependencies":{"a":"1.0.0"}}')
+    const second = runtimeCaptureSignature(dir)
+    assert.notEqual(second, first, 'package.json content changes must invalidate the capture marker')
+    const beforeSettings = runtimeCaptureSignature(dir)
+    // overwrite the existing settings file in place (settings dir mtime normally stays unchanged)
+    writeText(path.join(dir, 'settings', 'general.yaml'), '{"language":"en-US"}\n')
+    const afterSettings = runtimeCaptureSignature(dir)
+    assert.notEqual(afterSettings, beforeSettings, 'in-place settings YAML edits must invalidate the capture marker')
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
   }

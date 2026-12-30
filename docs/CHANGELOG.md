@@ -1,3 +1,32 @@
+## v3.13.22（2026-12-30）
+**主题：修复分身 Web 与元主 Web 的插件、版本、设置不一致，以及元主升级/更新插件/更改设置后分身不同步同步**
+
+### 变更
+- **来源复合指纹（EB-48）**：`src/plugins/orchestrator.mjs` 新增 `profileSourceFingerprint()` 与 `sourceStateFingerprint()`，对来源 `merged/profile` 的 `package.json`、`cordis*.yml`、pnpm 辅助文件、全部 `settings/**` 内容及 `node_modules` 顶层/`@scope` 包版本计算 SHA-256；创建分身、重置分身、导入任务、打开前同步统一使用该指纹。旧分身因指纹格式切换，首次打开会自动触发一次修复同步。
+- **运行态捕获签名改为内容摘要**：`src/lib/runtime-capture.mjs` 的 `runtimeCaptureSignature()` 不再只记录 `package.json`/`cordis.patch.yml` 长度和目录 `mtime`，改为对配置文件、pnpm 辅助文件、`node_modules/.modules.yaml` 内容与 mtime、递归 `settings/**` 计算 SHA-256，避免原地修改 settings 或同长度配置修改被误判为 `unchanged`。
+- **来源派生分身原样重放来源元主 profile**：`syncForkCoreMode` stock 分支对存在 `essenceId` 的分身改用来源元主 `merged/profile` 作为 `profileTemplate`（`cleanTemplate:false`），从来源元主 `node_modules` 同步模块，并传 `sourceDerived:true, disableForkSeed:true`；`createTask` 对来源元主派生分身同样标记并跳过 `applyOfficialExperimentalSurface`；`restoreTask` 对来源派生 stock 分身跳过实验性行重写。
+- **spawn 不再被旧 forkSeed / 实验性重写覆盖**：`src/plugins/forker.mjs` 持久化 `sourceDerived` 与 `forkSeedDisabled`；来源派生分身跳过 `applyForkSeedToProfile` 与 `applyForkExperimentalSurface`，保留来源 patch 原始 id/config，并在 replay 后强制执行核心 UI 条目启用。
+- **过期 settings 清理**：`src/lib/essence.mjs` 的 `saveOverlay` 在写入当前 overlay settings 前清理 settings 目录中已不在当前对象的旧 `.yaml`/`.yml` 文件。
+- 版本钉：`package.json` → `3.13.22`、`package-lock.json`、`src/kernel/types.mjs`、`test/kernel.test.mjs`、`test/plugins-shape.test.mjs`、`test/role-extensions.test.mjs`、`test/install-docs.test.mjs`、`README.md`。
+- 文档：`docs/CHANGELOG.md`、`docs/ERROR-BOOK.md`（EB-48）、`docs/AUDIT-v3.13.22.md`、`docs/RELEASE-v3.13.22.md`。
+
+### 新增测试
+- `test/orchestrator.test.mjs`：元主运行态更新插件版本、新增插件并原地修改 settings 后，打开分身必须触发重启并按来源元主重派，分身包版本、bundles、settings 与元主一致。
+- `test/forker.test.mjs`：来源派生分身完整重放来源 profile，跳过旧 forkSeed，保留自定义配置行且不生成 `fork-exp-*`。
+- `test/runtime-capture.test.mjs`：同长度配置修改与原地覆盖 settings 均会改变捕获签名。
+- `test/essence.test.mjs`：overlay 中过期 settings 文件会被清理。
+
+### 验证
+- 定向回归：`runtime-capture` + `essence` 38/38 pass；`forker` + `fork-seed` 37/37 pass；`official-essence` / `essence-crud` / `open-fork-preflight` / `forker-profile-compat` / `fork-config-lock` / `core-ui-profile` / `client-essence-locks` 33/33 pass；新增 orchestrator 同步用例 1/1 pass。
+- 全量测试（vm，Node v22.24.0）：`tests 1766 / pass 1742 / fail 1 / skipped 13 / todo 10`（486.2s）；唯一 fail 为既有 `test/launcher-probe.test.mjs` 的 `pickHostExe` Windows 路径用例在 Linux 上的平台性失败。
+- 门禁、构建与三方发布记录见 `docs/AUDIT-v3.13.22.md` 与 `docs/RELEASE-v3.13.22.md`。
+
+### 边界
+- 只修复存在 `essenceId` 的来源元主派生分身（stock 模式）；无 `essenceId` 的 template/blank 分身保留原有 clean template 路径。
+- 未修改真实 MacBook Air 上的 DSH profile 与已安装插件目录；发布动作按用户当次明确指令 `三方发布，3.13.22` 执行。
+
+---
+
 ## v3.13.21（2026-12-30）
 **主题：修复元主 Web 被页面级游离 `<textarea>` 触发整页隐藏白屏（Safari + 豆包扩展实机复现）**
 

@@ -116,6 +116,87 @@ const FANG_ROOT = (() => {
   try { return fileURLToPath(new URL('../../', import.meta.url)).replace(/[/\\]$/, '') } catch { return '' }
 })()
 
+/**
+ * Composite state digest of a materialized source profile (merged/profile).
+ * The essence meta fingerprint only tracks the frozen mirror tree; runtime captures
+ * write into the essence overlay (package.json / cordis.patch.yml / settings/*.yaml)
+ * and node_modules, so source changes must be detected from the merged profile itself.
+ * Returns '' when the profile has no package.json.
+ */
+function profileSourceFingerprint(profileDir) {
+  const dir = String(profileDir ?? '').trim()
+  if (!dir) return ''
+  try {
+    const pkgFile = path.join(dir, 'package.json')
+    if (!fs.existsSync(pkgFile)) return ''
+    const hash = crypto.createHash('sha256')
+    const addFile = (relative) => {
+      const file = path.join(dir, relative)
+      let stat
+      try { stat = fs.statSync(file) } catch { hash.update(`${relative}\0missing\0`); return }
+      if (!stat.isFile()) { hash.update(`${relative}\0not-file\0`); return }
+      hash.update(`${relative}\0${stat.size}\0`)
+      try { hash.update(fs.readFileSync(file)) } catch { hash.update('unreadable') }
+    }
+    for (const relative of ['package.json', 'cordis.patch.yml', 'cordis.yml', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'node_modules/.modules.yaml']) addFile(relative)
+    const settingsRoot = path.join(dir, 'settings')
+    const settingsFiles = []
+    const walkSettings = (current, relative) => {
+      let entries = []
+      try { entries = fs.readdirSync(current, { withFileTypes: true }) } catch { return }
+      entries.sort((a, b) => a.name.localeCompare(b.name))
+      for (const entry of entries) {
+        const abs = path.join(current, entry.name)
+        const rel = relative ? `${relative}/${entry.name}` : entry.name
+        let stat
+        try { stat = fs.statSync(abs) } catch { continue }
+        if (stat.isDirectory()) walkSettings(abs, rel)
+        else if (stat.isFile()) settingsFiles.push([rel, abs])
+      }
+    }
+    walkSettings(settingsRoot, '')
+    hash.update(`settings\0${settingsFiles.length}\0`)
+    for (const [rel, abs] of settingsFiles) {
+      hash.update(`settings-file\0${rel}\0`)
+      try { hash.update(fs.readFileSync(abs)) } catch { hash.update('unreadable') }
+    }
+    const modulesRoot = path.join(dir, 'node_modules')
+    const modules = []
+    const pkgVersion = (abs) => {
+      try { return String(readJson(path.join(abs, 'package.json'), null)?.version ?? '') } catch { return '' }
+    }
+    let top = []
+    try { top = fs.readdirSync(modulesRoot, { withFileTypes: true }) } catch { top = [] }
+    for (const entry of top) {
+      const name = entry.name
+      if (!name || name.startsWith('.')) continue
+      const abs = path.join(modulesRoot, name)
+      let stat
+      try { stat = fs.statSync(abs) } catch { continue }
+      if (!stat.isDirectory()) continue
+      if (name.startsWith('@')) {
+        let children = []
+        try { children = fs.readdirSync(abs, { withFileTypes: true }) } catch { children = [] }
+        for (const child of children) {
+          if (!child.name || child.name.startsWith('.')) continue
+          const childAbs = path.join(abs, child.name)
+          let childStat
+          try { childStat = fs.statSync(childAbs) } catch { continue }
+          if (!childStat.isDirectory()) continue
+          modules.push(`${name}/${child.name}@${pkgVersion(childAbs)}`)
+        }
+      } else {
+        modules.push(`${name}@${pkgVersion(abs)}`)
+      }
+    }
+    modules.sort()
+    hash.update(`modules\0${modules.length}\0${modules.join('\n')}\0`)
+    return hash.digest('hex')
+  } catch {
+    return ''
+  }
+}
+
 // Legacy workspace mapping must cover the full known set of shared roots,
 // even when forbiddenDataRoots only names the DS-level paths. Otherwise a fork
 // pointing at E:\DSH (no DS segment) would keep escaping its home.
@@ -876,15 +957,26 @@ export function apply(ctx, config) {
         ...(sourceProfileDir ? { sourceProfileDir } : {}),
       })
     } else {
+      // Source-derived forks must replay the essence merged profile (the actual state of
+      // the mother Web), not the clean template + PC profile seed. Otherwise restore
+      // clobbers the source bundles/settings with stale template content.
+      const essenceId = String(task?.essenceId ?? '').trim()
+      const sourceProfileDir = essenceId ? essenceManager.mergedProfileDir(essenceId) : ''
+      const useSourceTemplate = Boolean(sourceProfileDir && exists(path.join(sourceProfileDir, 'package.json')))
+      const profileTemplate = useSourceTemplate ? sourceProfileDir : templateDir()
+      const modulesSource = exists(path.join(profileTemplate, 'node_modules'))
+        ? path.join(profileTemplate, 'node_modules')
+        : path.join(templateDir(), 'node_modules')
       provisioned = await f.provision({
         forkId: task.taskId,
         taskTitle: task.title,
         homeDir: task.homeDir,
         profile: task.profile,
-        profileTemplate: templateDir(),
-        cleanTemplate: true,
+        profileTemplate,
+        cleanTemplate: !useSourceTemplate,
         coreMode: 'stock',
-        nodeModulesSource: path.join(templateDir(), 'node_modules'),
+        nodeModulesSource: modulesSource,
+        ...(useSourceTemplate ? { sourceDerived: true, disableForkSeed: true } : {}),
       })
     }
     if (!provisioned || provisioned.ok === false) {
@@ -4051,7 +4143,7 @@ export function apply(ctx, config) {
       const allowSessionImport = coreMode !== 'accelerated' || coreSettings.sessionMode === 'copy'
       task.coreMode = coreMode
       task.sessionMode = coreSettings.sessionMode
-      task.configSourceFingerprint = essenceManager.getMeta(sourceEssence?.id ?? OFFICIAL_ESSENCE_ID)?.lastMergedFingerprint ?? null
+      task.configSourceFingerprint = sourceStateFingerprint(sourceEssence?.id ?? OFFICIAL_ESSENCE_ID)
 
       try {
         const provisioned = await f.provision({
@@ -4067,6 +4159,8 @@ export function apply(ctx, config) {
           // 此时回退母体模块树，保证分身仍能解析 @twinsearth/fang-dsh-plugin（否则是僵尸分身）。
           ...(sourceEssence ? {
             cleanTemplate: false,
+            sourceDerived: coreMode !== 'accelerated',
+            disableForkSeed: true,
             nodeModulesSource: (() => {
               const essenceModules = path.join(profileTemplate, 'node_modules')
               if (exists(essenceModules)) return essenceModules
@@ -4079,7 +4173,9 @@ export function apply(ctx, config) {
           persist()
           return { ok: false, error: 'provision-failed', detail: provisioned.error }
         }
-        const experimentalSurface = applyOfficialExperimentalSurface(path.join(homeDir, 'profiles', profile), { coreMode })
+        const experimentalSurface = sourceEssence && coreMode !== 'accelerated'
+          ? { ok: true, skipped: 'source-profile-authoritative' }
+          : applyOfficialExperimentalSurface(path.join(homeDir, 'profiles', profile), { coreMode })
         if (experimentalSurface.ok === false) audit('fork-experimental-surface-failed', { taskId, error: experimentalSurface.error })
         // D2：记录加速分身的插件面同步结果（哪些映射成功、哪些不支持、哪些插件被复制）。
         if (provisioned?.accelerated?.sync) {
@@ -4402,7 +4498,7 @@ export function apply(ctx, config) {
         coreMode: parsed.manifest?.coreMode === 'accelerated' ? 'accelerated' : 'stock',
         essenceId: null,
         syncSourceId: OFFICIAL_ESSENCE_ID,
-        configSourceFingerprint: essenceManager.getMeta(OFFICIAL_ESSENCE_ID)?.lastMergedFingerprint ?? null,
+        configSourceFingerprint: sourceStateFingerprint(OFFICIAL_ESSENCE_ID),
         importedSnapshot: true,
       })
       tasks.set(id, task)
@@ -4968,7 +5064,7 @@ export function apply(ctx, config) {
       task.configSyncedAt = nowMs()
       task.configSyncedFrom = sourceId
       task.syncSourceId = sourceId
-      task.configSourceFingerprint = essenceManager.getMeta(sourceId)?.lastMergedFingerprint ?? null
+      task.configSourceFingerprint = sourceStateFingerprint(sourceId)
       persist()
       audit('fork-config-reset', { taskId: id, essenceId: sourceId, files: picked, configLock, profileReadonly })
       return { ok: true, taskId: id, essenceId: task.essenceId, files: picked, configLock, profileReadonly }
@@ -5151,7 +5247,9 @@ export function apply(ctx, config) {
       try {
         experimentalSurface = preserveProfile
           ? { ok: true, skipped: 'preserve-imported-profile' }
-          : applyOfficialExperimentalSurface(forkProfileDir, { coreMode: coreSync.coreMode })
+          : (String(task.essenceId ?? '').trim() && coreSync.coreMode !== 'accelerated')
+            ? { ok: true, skipped: 'source-profile-authoritative' }
+            : applyOfficialExperimentalSurface(forkProfileDir, { coreMode: coreSync.coreMode })
       } catch (error) {
         return failRestoreStep('apply-experimental-surface', error)
       }
@@ -5301,7 +5399,7 @@ export function apply(ctx, config) {
         step = 'ensure-fresh'
         await essenceManager.ensureFresh(sourceId)
         step = 'fingerprint'
-        const fingerprint = essenceManager.getMeta(sourceId)?.lastMergedFingerprint ?? null
+        const fingerprint = sourceStateFingerprint(sourceId) ?? essenceManager.getMeta(sourceId)?.lastMergedFingerprint ?? null
         const changed = Boolean(fingerprint && task.configSourceFingerprint !== fingerprint)
         if (changed) {
           step = 'stop-stale'
@@ -6436,6 +6534,15 @@ export function apply(ctx, config) {
     mirrorRoot,
     logger: ctx.logger ?? {},
   })
+  const sourceStateFingerprint = (essenceId) => {
+    const id = String(essenceId ?? '').trim()
+    if (!id) return null
+    try {
+      const fingerprint = profileSourceFingerprint(essenceManager.mergedProfileDir(id))
+      if (fingerprint) return fingerprint
+    } catch { /* fall through to mirror fingerprint */ }
+    try { return essenceManager.getMeta(id)?.lastMergedFingerprint ?? null } catch { return null }
+  }
   // v3.0.4：首次启动 seed 官方推荐原身（锁定、预装默认插件）；失败不阻塞主插件
   let officialEssence = null
   try {

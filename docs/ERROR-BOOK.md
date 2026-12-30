@@ -899,3 +899,29 @@ client half 不加载，侧栏与主面板整体不出现（见 `docs/CHANGELOG.
 **状态**：已随 `v3.13.21` 三方发布（2026-12-30）：GitHub Release `v3.13.21`（tag → commit `0509a28`）、GitHub Packages `3.13.21` 与 npm `@twinsearth/fang-dsh-plugin@3.13.21`（latest，tarball sha256 `f4863b830fa121fb874e4e0a8a95aee8fb48631bf8256437fd296827a91e8dad`）均已上线；未改本机已安装的 3.13.20 插件文件，需用户升级插件并重启后生效。
 
 **教训**：面向宿主页面的 DOM 隐藏逻辑必须防御“页面外注入元素”；用 `parentElement.parentElement` 做兜底前必须确认不会越过 `body`/`html`，任何可能隐藏 `documentElement` 的路径都要被硬性拒绝。
+
+## EB-48 · 2026-12-30 · 分身 Web 与元主 Web 插件/版本/设置不一致，元主升级或改设置后分身不同步（红色）
+
+**现象**：分身 Web 中安装的插件、版本、设置与派生它的元主 Web 不一致；元主 Web 升级、更新插件或更改设置后，分身不跟随更新。真实 MacBook Air 现场：元主 `essences/essence-official-dev/merged/profile/package.json` 有 33 个精确版本依赖（fang 3.13.20、w2m 3.13.6、ai-prison-dsh-plugin、timemachine-dsh-plugin、dsh-2xray 等）与 24 个 bundles；分身 `forks/task_my974a6tydnb/profiles/fang-my974a6tydnb/package.json` 仍停留在旧 seed 模板形态（fang/w2m `^3.13.1`、dsh-2xray `^1.0.1`），bundles 缺 `ai-prison-dsh-plugin`、`timemachine-dsh-plugin`、`dsh-agentos-bundle` 等；分身 node_modules 实测 fang 3.13.9、w2m 3.13.1、dsh-2xray 1.0.1、dsh-settings 0.3.7、dsh-subagent-claude-code 0.2.0。分身 forker 记录的 template 指向 `<fork-home>/templates/web-base` 干净模板，审计日志显示 `fork-created` 于 2026-12-30T13:26:00、`fork-config-reset` 于 13:27:56/13:28:57。
+
+**根因**：
+1. **变化检测不覆盖元主运行态**：`syncTaskOnOpen` / `resetForkConfig` / `createTask` 只比较冻结镜像的 `lastMergedFingerprint`；运行时捕获会把插件、版本与 settings 写入 `overlay/` 并重算 merged，但 `lastMergedFingerprint` 不变，因此 `changed` 恒为 false，旧进程直接 `openUrl`。
+2. **运行态捕获签名不可靠**：`runtimeCaptureSignature` 只取 `package.json`/`cordis.patch.yml` 长度、`.modules.yaml` 与 `settings` 目录 mtime；原地修改已有 `settings/*.yaml` 不改目录 mtime，同长度配置修改也不变，导致捕获被误判 `unchanged` 跳过。
+3. **overlay 旧 settings 残留**：`saveOverlay` 只写当前 settings 的 `<name>.yaml`，不删除旧 YAML，运行态删除的设置会被旧文件读回。
+4. **restore 用干净模板覆盖来源元主**：`restoreTask` 先 `resetForkConfig` 从来源 merged 复制配置，但随后 `syncForkCoreMode(task,{force:true})` 的 stock 分支用 `templateDir()` 作为 `profileTemplate`、`cleanTemplate:true`、母体节点模块树重建分身，并把 `rec.template` 设为干净模板。
+5. **spawn 重放 + forkSeed 二次覆盖**：`forker.spawn` 按 `rec.template`（干净模板）重放配置，`applyForkExperimentalSurface` 删除并重写 `official-exp-*` 行（丢失原始 id/config），`applyForkSeedToProfile` 再无条件写回旧 `DEFAULT_FORK_SEED` 依赖（`^3.13.1`、`^1.0.1` 等）与 bundles。
+
+**证据**：
+- 真实 MacBook Air 只读取证（未写真实 profile）：元主 merged 33 个精确依赖、24 个 bundles；复现分身依赖范围为 `^3.13.1`/`^1.0.1`，node_modules 实际版本 fang 3.13.9、w2m 3.13.1、dsh-2xray 1.0.1；`task_my5usbg0rvdk` 旧分身同样停在 `w2m ^3.13.1`。
+- 回归测试新增前，构造来源元主更新的 orchestrator 用例无法触发重启与重派；修复后 `test/orchestrator.test.mjs` 新用例通过，断言来源合并配置、settings 与模块版本进入 merged 和 fork；`test/forker.test.mjs` 新用例断言来源派生分身跳过 forkSeed、保留自定义实验行 config，且 `node_modules/@twinsearth/w2m-dsh-plugin` 版本与来源一致。
+
+**防线**：
+1. `orchestrator.mjs` 新增 `profileSourceFingerprint`/`sourceStateFingerprint`（包配置、patch、pnpm 辅助文件、settings 递归内容、模块包版本集合的 SHA-256），任务创建/重置/导入/打开统一使用；打开前先捕获运行态，再比较指纹，变化即停旧进程并 `restoreTask`。
+2. `runtimeCaptureSignature` 改为内容摘要；`saveOverlay` 清理不在当前 overlay settings 中的旧 `.yaml`/`.yml`。
+3. 来源派生 stock 分身：`syncForkCoreMode` 使用来源 `merged/profile` 与来源 `node_modules`（`cleanTemplate:false`、`sourceDerived:true`、`disableForkSeed:true`）；`forker` 持久化 `sourceDerived`/`forkSeedDisabled`，spawn 跳过旧 forkSeed 与 `applyForkExperimentalSurface`，保留来源 patch 原始 id/config；`createTask`/`restoreTask` 跳过来源派生 stock 分身的 `applyOfficialExperimentalSurface`。
+4. 后续新增分身持久化字段或模板回放路径时，必须同时验证「来源派生分身配置/设置/模块版本 = 来源 merged」回归，不得只测临时新建模板分身。
+
+**状态**：已随 `v3.13.22` 三方发布（待发布记录更新）。未修改真实 MacBook Air profile/已安装插件。
+
+**教训**：只要分身会从来源元主派生，判定「来源是否变化」就必须以来源运行态最终物化的 merged profile 为准，而不是冻结镜像指纹；spawn 阶段的 seed/实验性兼容处理不得无条件覆盖来源配置。
+

@@ -464,6 +464,101 @@ test('provision in cleanTemplate mode builds the fork profile from a forker-owne
   }
 })
 
+test('source-derived fork replays the source merged profile verbatim (plugins/versions/settings) and skips template seed', async () => {
+  const root = tmp()
+  const source = path.join(root, 'essence-merged')
+  const homeDir = path.join(root, 'fork-home')
+  const dataRoot = path.join(root, 'data')
+  const sourcePkg = {
+    name: 'source-merged-profile',
+    private: true,
+    description: 'must not leak to fork',
+    dependencies: {
+      '@twinsearth/fang-dsh-plugin': '3.13.6',
+      '@twinsearth/w2m-dsh-plugin': '3.13.6',
+      '@twinsearth/ai-prison-dsh-plugin': '0.9.9',
+      '@twinsearth/dsh-fang-node-compat': '0.1.2',
+      '@deepseek-ai/dsh-experimental-auto-review': '0.4.0-rc.2',
+    },
+    dsh: {
+      profile: {
+        bundles: [
+          '@twinsearth/dsh-fang-node-compat',
+          '@twinsearth/fang-dsh-plugin',
+          '@twinsearth/w2m-dsh-plugin',
+          '@twinsearth/ai-prison-dsh-plugin',
+          '@deepseek-ai/dsh-experimental-auto-review',
+        ],
+      },
+    },
+  }
+  const sourcePatch = [
+    { id: 'ui-theme', name: '@deepseek-ai/dsh-client-ui-theme', disabled: false },
+    { id: 'custom-exp', name: '@deepseek-ai/dsh-experimental-auto-review', disabled: false, config: { keep: true } },
+    { id: 'custom-w2m', name: '@twinsearth/w2m-dsh-plugin', disabled: false },
+  ]
+  fs.mkdirSync(path.join(source, 'settings'), { recursive: true })
+  fs.mkdirSync(path.join(source, 'node_modules'), { recursive: true })
+  fs.writeFileSync(path.join(source, 'package.json'), JSON.stringify(sourcePkg, null, 2), 'utf8')
+  fs.writeFileSync(path.join(source, 'cordis.patch.yml'), JSON.stringify(sourcePatch, null, 2), 'utf8')
+  fs.writeFileSync(path.join(source, 'settings', 'general.yaml'), JSON.stringify({ language: 'zh-CN' }) + '\n', 'utf8')
+  for (const [name, version] of Object.entries(sourcePkg.dependencies)) {
+    const dir = path.join(source, 'node_modules', ...name.split('/'))
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name, version }), 'utf8')
+  }
+  const profileDir = path.join(homeDir, 'profiles', 'web')
+  fs.mkdirSync(path.join(profileDir, 'settings'), { recursive: true })
+  fs.writeFileSync(path.join(profileDir, 'settings', 'stale.yaml'), JSON.stringify({ old: true }), 'utf8')
+  const { ctx, service } = newForkContext({
+    dataRoot,
+    forkSeed: { enabled: true, install: [], activate: [] },
+  })
+  try {
+    const provisioned = service.provision({
+      forkId: 'f-source',
+      homeDir,
+      profile: 'web',
+      profileTemplate: source,
+      cleanTemplate: false,
+      nodeModulesSource: path.join(source, 'node_modules'),
+      sourceDerived: true,
+      disableForkSeed: true,
+    })
+    assert.equal(provisioned.ok, true)
+    assert.equal(provisioned.template, path.resolve(source))
+    assert.equal(service.status('f-source').template, path.resolve(source))
+    const started = await service.spawn({
+      forkId: 'f-source',
+      homeDir,
+      profile: 'web',
+      cliPath: FAKE_CLI,
+      env: { FAKE_DSH_MODE: 'ok' },
+      timeoutMs: 8000,
+    })
+    assert.equal(started.ok, true)
+    assert.equal(started.forkSeed, undefined, 'source-derived forks must not run the default fork plugin seed')
+    const forkPkg = JSON.parse(readFile(path.join(profileDir, 'package.json')))
+    assert.deepEqual(forkPkg.dsh.profile.bundles, sourcePkg.dsh.profile.bundles)
+    for (const [name, version] of Object.entries(sourcePkg.dependencies)) {
+      assert.equal(forkPkg.dependencies[name], version, `dependency ${name} must match the source profile`)
+    }
+    assert.equal(forkPkg.dependencies['@twinsearth/w2m-dsh-plugin'], '3.13.6')
+    assert.deepEqual(fs.readdirSync(path.join(profileDir, 'settings')).sort(), ['general.yaml'])
+    assert.equal(readFile(path.join(profileDir, 'settings', 'general.yaml')), readFile(path.join(source, 'settings', 'general.yaml')))
+    const entries = JSON.parse(readFile(path.join(profileDir, 'cordis.patch.yml')))
+    const custom = entries.find((entry) => entry?.id === 'custom-exp')
+    assert.ok(custom, 'source patch row must survive spawn replay')
+    assert.deepEqual(custom.config, { keep: true }, 'source row config must not be rewritten by experimental surface')
+    assert.equal(entries.some((entry) => String(entry?.id ?? '').startsWith('fork-exp-')), false)
+    const w2m = JSON.parse(readFile(path.join(profileDir, 'node_modules', '@twinsearth', 'w2m-dsh-plugin', 'package.json')))
+    assert.equal(w2m.version, '3.13.6', 'fork module tree must follow the source module tree')
+  } finally {
+    try { service.stop('f-source') } catch { /* ignore */ }
+    ctx.dispose()
+  }
+})
+
 test('provision with cleanTemplate=false keeps the v1 clone-from-profileTemplate behaviour', () => {
   const root = tmp()
   const template = makeTemplate(root)

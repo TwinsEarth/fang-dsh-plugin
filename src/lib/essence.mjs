@@ -1253,6 +1253,13 @@ export class EssenceManager {
     writeJsonAtomic(path.join(overlayRoot, 'package.json'), overlay.packageJson)
     const settingsDir = path.join(overlayRoot, 'settings')
     ensureDir(settingsDir)
+    const desiredSettings = new Set(Object.keys(overlay.settings ?? {}).map((name) => `${name}.yaml`))
+    try {
+      for (const file of fs.readdirSync(settingsDir)) {
+        if (!/\.ya?ml$/i.test(file) || desiredSettings.has(file)) continue
+        fs.rmSync(path.join(settingsDir, file), { force: true })
+      }
+    } catch { /* best effort */ }
     for (const [name, value] of Object.entries(overlay.settings)) {
       fs.writeFileSync(path.join(settingsDir, `${name}.yaml`), `${JSON.stringify(value, null, 2)}\n`, 'utf8')
     }

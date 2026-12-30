@@ -62,6 +62,7 @@ import {
 } from '../kernel/index.mjs'
 import { computeBackoff, evaluateCrashLoop, planRestart, reconcileOrphans, writeForkMeta, probeHttpAlive, SUPERVISION_DEFAULTS } from '../lib/fork-supervisor.mjs'
 import { applyForkConfigLock, setProfileConfigReadonly } from '../lib/fork-config-lock.mjs'
+import { enforceCoreUiEntries } from '../lib/core-ui-plugins.mjs'
 import { runMainGate, formatGateFailure } from '../lib/main-gate.mjs'
 import { matchesProcessIdentity } from '../lib/process-identity.mjs'
 import { DEFAULT_FORK_SEED, applyForkSeedToProfile } from '../lib/fork-seed.mjs'
@@ -1177,6 +1178,8 @@ export function apply(ctx, config) {
     coreMode: rec.coreMode === 'accelerated' ? 'accelerated' : 'stock',
     profileDir: rec.profileDir ?? '',
     template: rec.template ?? '',
+    sourceDerived: rec.sourceDerived === true,
+    forkSeedDisabled: rec.forkSeedDisabled === true,
     bufferDir: rec.bufferDir ?? '',
     running: !!rec.running,
     createdAt: rec.createdAt ?? null,
@@ -1730,6 +1733,8 @@ export function apply(ctx, config) {
       nodeModules,
       coreMode,
       accelerated,
+      sourceDerived: coreMode !== 'accelerated' && opts.sourceDerived === true,
+      forkSeedDisabled: opts.disableForkSeed === true || opts.sourceDerived === true,
       pid: rec.pid ?? null,
       port: rec.port ?? null,
       url: rec.url ?? null,
@@ -1903,6 +1908,16 @@ export function apply(ctx, config) {
       }
     }
     try { rec.configLock = applyForkConfigLock(rec.profileDir) } catch { rec.configLock = { ok: false } }
+    if (rec.sourceDerived === true) {
+      // Source-derived forks mirror the essence merged profile. Keep boot-critical UI rows
+      // enabled after replaying the source patch (same guarantee as applySourcePluginSurface).
+      try {
+        const patchFile = path.join(rec.profileDir, 'cordis.patch.yml')
+        const parsed = parsePatchEntries(exists(patchFile) ? fs.readFileSync(patchFile, 'utf8') : '')
+        const enforced = enforceCoreUiEntries(parsed.entries)
+        if (enforced.forced > 0) fs.writeFileSync(patchFile, `${JSON.stringify(enforced.entries, null, 2)}\n`, 'utf8')
+      } catch { /* best effort */ }
+    }
     try { rec.profileReadonly = setProfileConfigReadonly(rec.profileDir, true) } catch { rec.profileReadonly = { ok: false } }
     // v3.1.7: repair a whole-tree `node_modules` junction left by any previous release into
     // the per-entry mirror. This is what makes the fork host resolve the installation's
@@ -1969,7 +1984,7 @@ export function apply(ctx, config) {
     // 种子安装在独立 seed home（dsh 自带 pnpm），模块以 hardlink 合并进分身 node_modules；
     // 同一指纹只装一次。失败不阻塞分身启动，但结果保留在 rec.forkSeed 供 UI 诊断。
     rec.forkSeed = null
-    if (cfg.forkSeed?.enabled !== false && rec.coreMode !== 'accelerated' && !String(profile).startsWith('essence-') && process.env.DSH_FANG_FORK_SEED !== '0') {
+    if (cfg.forkSeed?.enabled !== false && rec.coreMode !== 'accelerated' && rec.sourceDerived !== true && rec.forkSeedDisabled !== true && !String(profile).startsWith('essence-') && process.env.DSH_FANG_FORK_SEED !== '0') {
       const seedRoot = path.join(path.dirname(path.resolve(homeDir)), '.plugin-seed')
       try { setProfileConfigReadonly(rec.profileDir, false) } catch { /* ignore */ }
       try {
@@ -2021,8 +2036,15 @@ export function apply(ctx, config) {
       ? TWINSEARTH_SCOPE
       : (detectedCoreScope === TWINSEARTH_SCOPE ? DEEPSEEK_SCOPE : detectedCoreScope)
     if (rec.coreMode !== 'accelerated') {
-      rec.experimentalSurface = applyForkExperimentalSurface(rec.profileDir, { roots: compatRoots, coreScope: compatCoreScope, dshVersion: compatDshVersion })
-      if (rec.experimentalSurface.ok !== true) audit(AUDIT.FORK_CREATED, { forkId, experimentalSurfaceError: rec.experimentalSurface.error })
+      if (rec.sourceDerived === true) {
+        // The source merged profile already carries the exact bundle/patch surface of the
+        // mother Web. Rewriting experimental rows here would change their ids/configs and
+        // make the fork diverge from the profile it was derived from.
+        rec.experimentalSurface = { ok: true, skipped: 'source-profile-authoritative' }
+      } else {
+        rec.experimentalSurface = applyForkExperimentalSurface(rec.profileDir, { roots: compatRoots, coreScope: compatCoreScope, dshVersion: compatDshVersion })
+        if (rec.experimentalSurface.ok !== true) audit(AUDIT.FORK_CREATED, { forkId, experimentalSurfaceError: rec.experimentalSurface.error })
+      }
     }
     // v3.10.2: drop absent bundles and engines-incompatible third-party bundles for
     // every core mode before DSH reads the profile. This is the final safety net for

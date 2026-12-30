@@ -18,6 +18,7 @@
 //
 // Capture is cheap when nothing changed: a signature over package.json + cordis.patch.yml
 // + the node_modules manifest mtime is stored in the runtime profile and compared first.
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -205,15 +206,53 @@ export function reconcileRuntimeModules(runtimeModules, essenceModules, plan = p
   return { copied, removed, failed, untouched: plan.untouched }
 }
 
-/** Signature of the runtime profile's plugin configuration; cheap no-op detection. */
+/**
+ * Signature of the runtime profile's plugin configuration; cheap no-op detection.
+ * Uses content digests instead of file lengths / directory mtime: editing an existing
+ * settings YAML does not bump the settings directory mtime, and same-length JSON/YAML
+ * edits otherwise look unchanged and silently skip capture.
+ */
 export function runtimeCaptureSignature(runtimeProfileDir) {
-  const packageText = readText(path.join(String(runtimeProfileDir ?? ''), 'package.json'))
-  const patchText = readText(path.join(String(runtimeProfileDir ?? ''), 'cordis.patch.yml'))
-  let modulesMtime = 0
-  try { modulesMtime = fs.statSync(path.join(String(runtimeProfileDir ?? ''), 'node_modules', '.modules.yaml')).mtimeMs } catch { modulesMtime = 0 }
-  let settingsMtime = 0
-  try { settingsMtime = fs.statSync(path.join(String(runtimeProfileDir ?? ''), 'settings')).mtimeMs } catch { settingsMtime = 0 }
-  return `${packageText.length}:${patchText.length}:${modulesMtime}:${settingsMtime}`
+  const dir = String(runtimeProfileDir ?? '')
+  const hash = crypto.createHash('sha256')
+  const addFile = (rel) => {
+    const file = path.join(dir, rel)
+    let stat
+    try { stat = fs.statSync(file) } catch { hash.update(`${rel}\0missing\0`); return }
+    if (!stat.isFile()) { hash.update(`${rel}\0not-file\0`); return }
+    hash.update(`${rel}\0${stat.size}\0`)
+    try { hash.update(fs.readFileSync(file)) } catch { hash.update('unreadable') }
+  }
+  addFile('package.json')
+  addFile('cordis.patch.yml')
+  for (const name of CAPTURED_AUX_FILES) addFile(name)
+  addFile(path.join('node_modules', '.modules.yaml'))
+  try {
+    const manifest = fs.statSync(path.join(dir, 'node_modules', '.modules.yaml'))
+    hash.update(`modules-manifest\0${manifest.mtimeMs}\0`)
+  } catch { /* optional */ }
+  const settingsRoot = path.join(dir, 'settings')
+  const files = []
+  const walk = (current, rel) => {
+    let entries = []
+    try { entries = fs.readdirSync(current, { withFileTypes: true }) } catch { return }
+    entries.sort((a, b) => a.name.localeCompare(b.name))
+    for (const entry of entries) {
+      const abs = path.join(current, entry.name)
+      const nextRel = rel ? `${rel}/${entry.name}` : entry.name
+      let stat
+      try { stat = fs.statSync(abs) } catch { continue }
+      if (stat.isDirectory()) walk(abs, nextRel)
+      else if (stat.isFile()) files.push([nextRel, abs])
+    }
+  }
+  walk(settingsRoot, '')
+  hash.update(`settings-count\0${files.length}\0`)
+  for (const [rel, abs] of files) {
+    hash.update(`settings\0${rel}\0`)
+    try { hash.update(fs.readFileSync(abs)) } catch { hash.update('unreadable') }
+  }
+  return hash.digest('hex')
 }
 
 function readCaptureMarker(runtimeProfileDir) {

@@ -433,3 +433,27 @@ test('essence manager: recompute keeps the existing module tree and projects ove
   assert.equal(fs.readFileSync(path.join(merged, '.npmrc'), 'utf8'), 'store-dir=C:\\store\n')
 })
 
+
+test('essence manager: saveOverlay removes stale settings YAML files from the overlay', () => {
+  const root = tmpDir()
+  try {
+    const manager = new EssenceManager({
+      essencesRoot: path.join(root, 'essences'),
+      mirrorRoot: path.join(root, 'mirror'),
+    })
+    const essenceRoot = path.join(root, 'essences', 'essence-settings')
+    const settingsDir = path.join(essenceRoot, 'overlay', 'settings')
+    fs.mkdirSync(settingsDir, { recursive: true })
+    fs.writeFileSync(path.join(settingsDir, 'removed.yaml'), JSON.stringify({ old: true }), 'utf8')
+    fs.writeFileSync(path.join(settingsDir, 'general.yml'), JSON.stringify({ old: true }), 'utf8')
+    manager.saveOverlay(essenceRoot, {
+      patchEntries: [],
+      packageJson: {},
+      settings: { general: { language: 'en-US' } },
+    })
+    assert.deepEqual(fs.readdirSync(settingsDir).sort(), ['general.yaml'])
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(settingsDir, 'general.yaml'), 'utf8')), { language: 'en-US' })
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
