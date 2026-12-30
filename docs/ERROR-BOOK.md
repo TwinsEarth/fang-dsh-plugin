@@ -876,6 +876,6 @@ client half 不加载，侧栏与主面板整体不出现（见 `docs/CHANGELOG.
 6. 回归测试：`test/profile-compat.test.mjs`（stock 双根）、`test/forker-profile-compat.test.mjs`（`.ignored` 还原、pnpm 配置、退役清理）、`test/yaml-folded-scalar.test.mjs`（flow JSON 行）；旧断言 `experimental=15` 更新为 18 并断言 retired 不出现。
 7. 仍需留意：Harness 3.4.5 安装本身缺 `dsh-cua-macos` signed helper（`app.asar.unpacked/.../darwin-arm64/current.json` 不存在）时，CUA 功能不可用属于安装包缺件，本次已避免 Fang 再自动启用它；真实 profile 未改动，需用户升级插件并重启后由 Fang 启动流程自动自愈。
 
-**状态**：源码与回归测试完成，隔离克隆启动验证通过；未发布新版本、未修改真实 profile。
+**状态**：已随 `v3.13.20` 三方发布（2026-12-30）：npm `@twinsearth/fang-dsh-plugin@3.13.20`（latest，tarball sha256 `3a40300af80b8a2d84fac18f7712742e90a1d7b53b236d7a088720d277d98e1f`）、GitHub Release `v3.13.20`（tag → commit `abc2297`）及 GitHub Packages `3.13.20` 均已上线；隔离克隆启动验证通过，未修改真实 profile，需用户升级插件并重启后由 Fang 启动流程自动自愈。
 
 **教训**：升级 DSH 大版本时，三类“环境状态”必须与源码一起核对：宿主安装新增的 node_modules 根、官方 bundle 目录（含退役列表）、以及 pnpm 工作区/meta-master/profile 的模块树完整性；fork 不能只克隆 `package.json/cordis*.yml` 而漏掉 pnpm 配置，否则插件管理器第一次运行就会搬空镜像模块。
