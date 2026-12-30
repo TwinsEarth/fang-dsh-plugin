@@ -29,12 +29,12 @@ const box = textarea.closest('[class*="composer"],[class*="Composer"]') || texta
 
 ## 验证
 
-- 定向回归（vm）：`node --test --test-concurrency=1 test/client-essence-locks.test.mjs` → 5/5 pass；合并 `test/browser-open-refusal.test.mjs` → 9/9 pass。
 - Playwright WebKit（macOS，webkit v2413）端到端复现：旧客户端 + 注入游离 textarea → `htmlStyle` 含 `display: none !important`、`hiddenAttr=1`；用修复后 `client.js` 片段替换 combo JS 后 → `htmlStyle` 仅 `--dsh-hairline-width: 1px; color-scheme: light;`、`htmlDisplay=block`、`hiddenAttr=null`，页面正常显示插件管理页。
-- 定向回归（vm，版本钉）：`node --test --test-concurrency=1 test/client-essence-locks.test.mjs test/browser-open-refusal.test.mjs test/kernel.test.mjs test/plugins-shape.test.mjs test/role-extensions.test.mjs` → 40/40 pass；`test/install-docs.test.mjs` → 4/4 pass。
+- 定向回归（vm）：`test/client-essence-locks.test.mjs` 5/5 pass；`node --test --test-concurrency=1 test/client-essence-locks.test.mjs test/browser-open-refusal.test.mjs test/kernel.test.mjs test/plugins-shape.test.mjs test/role-extensions.test.mjs` → 40/40 pass；`test/install-docs.test.mjs` → 4/4 pass。
 - 全量测试（vm，Node v22.24.0）：`npm test` → `tests 1762 / pass 1737 / fail 2 / skipped 13 / todo 10`（475.9s）。2 个 fail 中：`test/install-docs.test.mjs` 的版本号正则已同步为 `v3.13.21`，单文件复跑 4/4 pass；剩余 1 个为既有 `test/launcher-probe.test.mjs` 的 `pickHostExe` Windows 路径用例在 Linux 上的平台性失败（同 v3.13.20 记录，非本轮回归）。
 - main-city source / workflows 门禁（vm）：`GREEN / blockers=0 / warnings=0 / grade=A`。
-- 构建（vm）：tag 提交后执行 `node tools/release/build.mjs --skip-preflight` → package smoke（含内嵌 `@twinsearth/dsh-layerfs@0.1.1`）/ crash-safety / allow-list / main-city package 四项 PASS；最终 tarball 大小、sha256 与三方发布记录见 `docs/RELEASE-v3.13.21.md`（发布后回填）。
+- 构建（vm）：tag 提交后执行 `node tools/release/build.mjs --skip-preflight` → package smoke（含内嵌 `@twinsearth/dsh-layerfs@0.1.1`）/ crash-safety / allow-list / main-city package 四项 PASS；产出 `dist/dsh-fang-3.13.21.tgz`（1,889,567 B，223 entries，sha256 `f4863b830fa121fb874e4e0a8a95aee8fb48631bf8256437fd296827a91e8dad`）；staged `package.json` 含 `version=3.13.21`、`engines.node=">=22"`、`engines.dsh=">=0.3.0-rc.1 <0.5.0"`、`bundledDependencies=["@twinsearth/dsh-layerfs"]`、`dsh.client.platform="web"`。
+- 三方发布校验（GitHub Release / GitHub Packages / npm）记录见 `docs/RELEASE-v3.13.21.md`。
 
 ## 已知边界
 

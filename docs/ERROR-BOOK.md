@@ -896,6 +896,6 @@ client half 不加载，侧栏与主面板整体不出现（见 `docs/CHANGELOG.
 2. 新增回归测试 `test/client-essence-locks.test.mjs`「stray page-level textarea must not hide html/body」，断言 html/body 不被 hidden 或标记、游离 textarea 不被当作 composer、真实 composer 仍正常隐藏。
 3. 后续排查元主 Web 白屏时，先在真实宿主浏览器（含扩展环境）检查 `document.documentElement` 的 `hidden`/`data-fang-essence-hidden`/`style.display`；由宿主机外页面注入元素反推 `hideComposer()` 匹配范围，不要只测无扩展的内置 Chromium。
 
-**状态**：源码修复已提交（`b22e0c5`），准备随 `v3.13.21` 三方发布；未改本机已安装的 3.13.20 插件文件，待用户升级插件并重启后生效。
+**状态**：已随 `v3.13.21` 三方发布（2026-12-30）：GitHub Release `v3.13.21`（tag → commit `0509a28`）、GitHub Packages `3.13.21` 与 npm `@twinsearth/fang-dsh-plugin@3.13.21`（latest，tarball sha256 `f4863b830fa121fb874e4e0a8a95aee8fb48631bf8256437fd296827a91e8dad`）均已上线；未改本机已安装的 3.13.20 插件文件，需用户升级插件并重启后生效。
 
 **教训**：面向宿主页面的 DOM 隐藏逻辑必须防御“页面外注入元素”；用 `parentElement.parentElement` 做兜底前必须确认不会越过 `body`/`html`，任何可能隐藏 `documentElement` 的路径都要被硬性拒绝。
