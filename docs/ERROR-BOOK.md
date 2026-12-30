@@ -946,6 +946,6 @@ client half 不加载，侧栏与主面板整体不出现（见 `docs/CHANGELOG.
 3. `src/plugins/orchestrator.mjs`：`installWatchGuard()` 改为默认启用（仅 `DSH_FANG_WATCH_GUARD=0` 关闭），并在模块加载时先安装、`apply()` 时补挂 `ctx.logger`，赶在子插件挂载前覆盖后续 `fs.watch`。
 4. 回归测试：`test/rule-config.test.mjs` 新增 `watchRuleConfigFiles attaches error listeners so fs.watch EPERM cannot crash the host`，验证文件 watcher 与目录回退 watcher 在 `error(EPERM)` 下均不抛出且被关闭。
 
-**状态**：已修复于工作树（基于 `v3.13.22`），全量测试 1743 pass / 1 个既有环境无关失败（`launcher-probe.test.mjs` Windows 路径用例在 Linux 基线同样失败），待新版本三方发布。
+**状态**：已随 `v3.13.23` 完成三方发布（2026-12-31）：GitHub Release `504247316`、GitHub Packages run `52798476658`（latest `3.13.23`）、npm `2026-12-30T17:17:27.033Z`（latest `3.13.23`，tarball sha256 `03d0bb16df5fab0e8453e4cf31753cdf476d3a709a257d8c860efa8c1ab2ddbf`）；全量测试 1743 pass / 1 个既有环境无关失败（`launcher-probe.test.mjs` Windows 路径用例在 Linux 基线同样失败）；Windows IM2A 实机安装验证待用户执行。
 
 **教训**：Windows 上任何长期 `fs.watch()` 都必须挂 `error` 监听或走统一 guard；安全止损开关不能只写条件判断而没有任何开启入口，且安装时机必须早于最先创建 watcher 的子插件。

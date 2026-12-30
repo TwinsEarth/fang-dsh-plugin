@@ -29,8 +29,8 @@
 
 - 定向测试（vm，Node v22.24.0）：`test/rule-config.test.mjs` + `test/watch-guard.test.mjs` 39/39 pass；加入版本钉测试后 `rule-config` + `watch-guard` + `kernel` + `plugins-shape` + `role-extensions` 70/70 pass。
 - 全量测试（vm，Node v22.24.0）：`npm test` → `tests 1767 / pass 1743 / fail 1 / skipped 13 / todo 10`；唯一 fail 为既有 `test/launcher-probe.test.mjs` 的 `pickHostExe` Windows 路径用例在 Linux 上的平台性失败（单跑同文件 10/11，与本次改动无关）。
-- main-city 门禁（vm）：<待回填>。
-- 构建（vm）：<待回填>。
+- main-city 门禁（vm）：`--target source` 46 项 checks、blockers 0 / warnings 0 / grade A；`--target workflows` blockers 0 / warnings 0；`--target publish`（`--tag v3.13.23 --npm-latest 3.13.22`）20 项 checks、blockers 0 / warnings 0 / grade A。
+- 构建（vm）：`node tools/release/build.mjs --skip-preflight` exit 0，package smoke / crash-safety / allow-list / main-city gate (package) 四项 PASS；产出 `dist/dsh-fang-3.13.23.tgz`（1,892,591 B / 223 entries / sha256 `03d0bb16df5fab0e8453e4cf31753cdf476d3a709a257d8c860efa8c1ab2ddbf`）。
 - 三方发布校验（GitHub Release / GitHub Packages / npm）记录见 `docs/RELEASE-v3.13.23.md`。
 
 ## 已知边界
