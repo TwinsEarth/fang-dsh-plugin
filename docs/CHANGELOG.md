@@ -1,3 +1,25 @@
+## v3.13.23（2026-12-31）
+**主题：修复 Windows 分身启动后 `fs.watch` EPERM 杀死进程，导致前端不可用、`fork-health-endpoint-unavailable` 与 Safe Mode**
+
+### 变更
+- **规则热加载 watcher 兜底（EB-49）**：`src/lib/rule-registry.mjs` 的 `watchRuleConfigFiles()` 给文件 watcher 与目录回退 watcher 统一挂 `error` 监听；Windows 上 watcher 异步发出 `EPERM` 时记录 `[umbrella-rules] watcher error ...` 告警、关闭并移除该 watcher，保留已加载规则，不再升级为 uncaughtException 杀死分身。
+- **watch-guard 默认启用并提前安装**：`src/plugins/orchestrator.mjs` 不再等待从未设置的 `DSH_FANG_WATCH_GUARD=1`，改为默认安装（仅 `DSH_FANG_WATCH_GUARD=0` 关闭）；在模块加载阶段先安装，`apply()` 时补挂 `ctx.logger`，赶在 `fang-umbrella` 等子插件挂载前覆盖后续 `fs.watch`。
+- **watch-guard 日志兜底**：`src/lib/watch-guard.mjs` 支持后补 logger，无 logger 时把降级告警写到 stderr。
+- **回归测试**：`test/rule-config.test.mjs` 新增 `watchRuleConfigFiles attaches error listeners so fs.watch EPERM cannot crash the host`，覆盖文件 watcher 与目录回退 watcher 收到 `error(EPERM)` 时不抛出且被关闭。
+- 版本钉：`package.json` → `3.13.23`、`package-lock.json`、`src/kernel/types.mjs`、`test/kernel.test.mjs`、`test/plugins-shape.test.mjs`、`test/role-extensions.test.mjs`、`README.md`。
+- 文档：`docs/CHANGELOG.md`、`docs/ERROR-BOOK.md`（EB-49）、`docs/AUDIT-v3.13.23.md`、`docs/RELEASE-v3.13.23.md`。
+
+### 验证
+- 定向回归：`test/rule-config.test.mjs` + `test/watch-guard.test.mjs` 39/39 pass。
+- 全量测试（vm，Node v22.24.0）：`tests 1767 / pass 1743 / fail 1 / skipped 13 / todo 10`；唯一 fail 为既有 `test/launcher-probe.test.mjs` 的 `pickHostExe` Windows 路径用例在 Linux 上的平台性失败（单独运行同样失败）。
+- 门禁、构建与三方发布记录见 `docs/AUDIT-v3.13.23.md` 与 `docs/RELEASE-v3.13.23.md`。
+
+### 边界
+- 不改 DSH 宿主源码、真实 profile 或已安装插件；Windows 实机安装验证由用户安装 `3.13.23` 后进行。
+- 发布动作按用户当次明确指令 `三方发布，v3.13.23` 执行。
+
+---
+
 ## v3.13.22（2026-12-30）
 **主题：修复分身 Web 与元主 Web 的插件、版本、设置不一致，以及元主升级/更新插件/更改设置后分身不同步同步**
 

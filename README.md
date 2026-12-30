@@ -17,7 +17,7 @@ dsh plugin --profile web add @twinsearth/fang-dsh-plugin
 
 安装后重启 DSH 宿主，刷新页面即可看到「瓮城」入口。npm 包名：`@twinsearth/fang-dsh-plugin`。
 
-> 当前发布线：**v3.13.22**（2026-12-30，修复分身 Web 与派生它的元主 Web 插件、版本、设置不一致，以及元主升级、更新插件、更改设置后分身不同步：新增来源 merged profile 复合指纹与运行态捕获内容哈希，来源派生分身原样重放来源 profile 并跳过旧 forkSeed 与实验性行重写，清理过期 settings 文件。基于 v3.13.21 的元主 Web 白屏修复。）
+> 当前发布线：**v3.13.23**（2026-12-31，修复 Windows 分身启动后 `fs.watch` EPERM 未被捕获导致进程崩溃、前端不可用与 `fork-health-endpoint-unavailable`：规则热加载 watcher 补齐 `error` 监听，`watch-guard` 默认启用并在模块加载时提前安装。基于 v3.13.22 的元主/分身插件与设置同步修复。）
 > [v3.8.2 数据根迁移](#升级到-v382数据根迁移必读) 与 [安装/升级向导](docs/INSTALL.md)。
 
 > Dsh-瓮城，诞生于一群热爱折腾、也被折腾过无数次的极客之手。

@@ -12,14 +12,23 @@ import fs from 'node:fs'
 const GUARDED = Symbol.for('fang.watchGuard.installed')
 const ORIGINAL_WATCH = fs.watch
 const ORIGINAL_WATCH_FILE = fs.watchFile
+let activeLogger = null
+
+function warnGuard(line) {
+  try {
+    if (typeof activeLogger?.warn === 'function') activeLogger.warn(line)
+    else process.stderr.write(`${line}\n`)
+  } catch { /* logging must never throw */ }
+}
 
 export function installWatchGuard({ logger = null } = {}) {
+  if (logger) activeLogger = logger
   if (fs.watch[GUARDED] === true) return { ok: true, already: true, repaired: 0 }
   let repaired = 0
   const onError = (scope) => (error) => {
     repaired += 1
     const code = String(error?.code ?? 'unknown')
-    try { logger?.warn?.(`[fang] ${scope} watcher error downgraded: ${code}`) } catch { /* logger must never throw */ }
+    warnGuard(`[fang] ${scope} watcher error downgraded: ${code}`)
   }
   const watched = function fangGuardedWatch(...args) {
     const watcher = ORIGINAL_WATCH.apply(this, args)

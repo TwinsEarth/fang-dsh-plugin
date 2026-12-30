@@ -1074,17 +1074,33 @@ export function watchRuleConfigFiles(files, onChange = () => {}, options = {}) {
     }, debounceMs)
   }
 
+  // 2026-12-31：Windows 上 fs.watch 在文件被替换/权限变化时会异步发 'error'
+  // （EPERM watch）。没有 error 监听时 Node 会抛 uncaughtException 直接杀死分身。
+  // 这里逐 watcher 兜底：降级为告警并关闭该 watcher，保留启动时已加载的规则。
+  const track = (watcher, target) => {
+    try {
+      watcher?.on?.('error', (error) => {
+        try { logger?.warn?.(`[umbrella-rules] watcher error on ${target}: ${error?.message ?? error}`) } catch { /* ignore */ }
+        try { watcher.close?.() } catch { /* ignore */ }
+        const index = watchers.indexOf(watcher)
+        if (index >= 0) watchers.splice(index, 1)
+      })
+    } catch { /* non-EventEmitter watcher */ }
+    watchers.push(watcher)
+    return watcher
+  }
+
   for (const file of list) {
     try {
-      watchers.push(fs.watch(file, schedule))
+      track(fs.watch(file, schedule), file)
       continue
     } catch { /* missing file: watch its directory */ }
     try {
       const dir = path.dirname(file)
       const base = path.basename(file)
-      watchers.push(fs.watch(dir, (_event, name) => {
+      track(fs.watch(dir, (_event, name) => {
         if (!name || String(name) === base) schedule()
-      }))
+      }), dir)
     } catch (error) {
       try { logger?.warn?.(`[umbrella-rules] cannot watch ${file}: ${error?.message ?? error}`) } catch { /* ignore */ }
     }

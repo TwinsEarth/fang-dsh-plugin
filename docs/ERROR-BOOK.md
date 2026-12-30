@@ -925,3 +925,27 @@ client half 不加载，侧栏与主面板整体不出现（见 `docs/CHANGELOG.
 
 **教训**：只要分身会从来源元主派生，判定「来源是否变化」就必须以来源运行态最终物化的 merged profile 为准，而不是冻结镜像指纹；spawn 阶段的 seed/实验性兼容处理不得无条件覆盖来源配置。
 
+
+## EB-49 · 2026-12-31 · 分身启动后 fs.watch EPERM 杀死进程 → 前端不可用 / fork-health-endpoint-unavailable / Safe Mode（红色）
+
+**现象**：Windows IM2A 实机（Harness 3.4.5 Beta，fang 3.13.22）分身 `task_mya96ztbh8e4` 启动后 Web 一度就绪，随后出现「前端不可用」「打开分身失败：fork-health-endpoint-unavailable」「connect ECONNREFUSED 127.0.0.1:18000」；日志记录 `dsh web: http://127.0.0.1:18000/...` 之后紧接 `dsh: fatal uncaught exception: Error: EPERM: operation not permitted, watch`，栈顶 `FSWatcher._handle.onchange (node:internal/fs/watchers:269:21)`，退出码 1。浏览器日志同时出现 `Failed to fetch`、`[connection] connection lost`、`sessions service unavailable`。
+
+**根因**：
+1. `src/lib/rule-registry.mjs` 的 `watchRuleConfigFiles()` 在 Windows 上对 `defaults/umbrella-rules.yaml` 等规则文件/目录调用 `fs.watch()` 后**没有挂 `error` 监听**；当 profile 文件在分身启动窗口被替换或权限变化时，watcher 异步发出 EPERM，Node 将其升级为未捕获异常并杀死分身进程。
+2. 既有的 `src/lib/watch-guard.mjs` 止损层只由 `orchestrator.mjs` 在 `DSH_FANG_WATCH_GUARD === '1'` 时安装，但全仓库没有任何入口设置该变量，因此止损层实际从未启用；且 `cordis.patch.yml` 中 `fang-umbrella` 先于 `fang-orchestrator` 挂载，即使启用也赶不上 umbrella 自己的 watcher。
+3. 同批出现的 `host-commit-low-browser-memory-limit`（主机 commit 可用 2185MB < 阈值 2345MB）只是关闭受控浏览器的次生结果；分身 Web 服务端已因未捕获 watcher 异常死亡，导致前端连接丢失与端口健康检查拒绝连接。
+
+**证据**：
+- `D:\ToFuture\FangData\forks\task_mya96ztbh8e4\run\fork-startup.log`：`# exit code=1 signal=null kind=crash`，`dsh web: ...` 后 `dsh: fatal uncaught exception: Error: EPERM: operation not permitted, watch`，`syscall:'watch', code:'EPERM'`。
+- Windows 插件安装内所有 `fs.watch` 调用中，仅 `fang-dsh-plugin/src/lib/rule-registry.mjs` 的 `watchRuleConfigFiles()` 没有给 watcher 挂 `error` 监听；`buffer-keeper` 与 `watchRuleConfigFile()` 已有监听，DSH 内置 watcher（dsh-hmr/fs-local/credentials-local/exec-host-ssh-config/agentos 等）亦均带 `error` 处理。
+- `grep DSH_FANG_WATCH_GUARD` 仅命中 `orchestrator.mjs` 条件判断与 `watch-guard` 测试/文档，无任何设置点。
+
+**防线**：
+1. `src/lib/rule-registry.mjs`：`watchRuleConfigFiles()` 为文件 watcher 与目录回退 watcher 统一挂 `error` 监听，出错时记录 `[umbrella-rules] watcher error ...` 告警、关闭并移除该 watcher，保留已加载规则，不再让单 watcher 异常杀死进程。
+2. `src/lib/watch-guard.mjs`：支持后补 logger；无 logger 时降级日志写到 stderr，避免静默。
+3. `src/plugins/orchestrator.mjs`：`installWatchGuard()` 改为默认启用（仅 `DSH_FANG_WATCH_GUARD=0` 关闭），并在模块加载时先安装、`apply()` 时补挂 `ctx.logger`，赶在子插件挂载前覆盖后续 `fs.watch`。
+4. 回归测试：`test/rule-config.test.mjs` 新增 `watchRuleConfigFiles attaches error listeners so fs.watch EPERM cannot crash the host`，验证文件 watcher 与目录回退 watcher 在 `error(EPERM)` 下均不抛出且被关闭。
+
+**状态**：已修复于工作树（基于 `v3.13.22`），全量测试 1743 pass / 1 个既有环境无关失败（`launcher-probe.test.mjs` Windows 路径用例在 Linux 基线同样失败），待新版本三方发布。
+
+**教训**：Windows 上任何长期 `fs.watch()` 都必须挂 `error` 监听或走统一 guard；安全止损开关不能只写条件判断而没有任何开启入口，且安装时机必须早于最先创建 watcher 的子插件。

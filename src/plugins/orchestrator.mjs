@@ -109,6 +109,13 @@ import zlib from 'node:zlib'
 
 // A managed app window whose last page target disappears is given this short
 // grace period before the whole browser tree is reclaimed.
+// 2026-12-31：watch-guard 原先只在 DSH_FANG_WATCH_GUARD=1 时安装，但没有任何入口
+// 设置该变量，导致 Windows 分身启动时 fs.watch EPERM 仍会杀死进程。改为默认启用
+// （仅显式 DSH_FANG_WATCH_GUARD=0 可关闭），并在模块加载阶段就安装，赶在子插件挂载前。
+try {
+  if (process.env.DSH_FANG_WATCH_GUARD !== '0') installWatchGuard()
+} catch { /* guard 失败不阻塞插件加载 */ }
+
 const BROWSER_PAGE_RECLAIM_GRACE_MS = 5000
 
 // Package root is used only to resolve the bundled Windows Job helper.
@@ -845,10 +852,10 @@ export function apply(ctx, config) {
   if (!gate.active) return
   // 部署工具用这个标识区分“仍是本实例”与“同一端口被别的服务占用”。
   const instanceId = `fang-${gate.role}-${process.pid}-${crypto.randomBytes(6).toString('hex')}`
-  // 2026-11-22：宿主 watcher EPERM 不应杀死整个 DSH host。在加载业务插件前安装
-  // fs.watch error 降级层（止损；上游仍应修复 watcher error 处理）。
+  // 2026-11-22：宿主 watcher EPERM 不应杀死整个 DSH host。默认安装 fs.watch error
+  // 降级层（此处补挂 ctx.logger；模块加载时已提前安装，防止插件挂载前漏网）。
   try {
-    if (process.env.DSH_FANG_WATCH_GUARD === '1') {
+    if (process.env.DSH_FANG_WATCH_GUARD !== '0') {
       const watchGuard = installWatchGuard({ logger: ctx.logger })
       if (watchGuard.ok === true && watchGuard.already !== true) ctx.logger?.info?.('[fang] fs.watch error guard installed')
     }

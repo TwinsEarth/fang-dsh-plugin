@@ -438,6 +438,53 @@ test('watchRuleConfigFiles covers every layer file and debounces a single reload
   }
 })
 
+test('watchRuleConfigFiles attaches error listeners so fs.watch EPERM cannot crash the host', () => {
+  const dir = tmpDir('fang-rules-watch-error-')
+  fs.mkdirSync(dir, { recursive: true })
+  const warnings = []
+  const fakeWatcher = () => {
+    const handlers = new Map()
+    return {
+      closed: 0,
+      on(event, fn) { handlers.set(event, fn); return this },
+      emit(event, arg) { return handlers.get(event)?.(arg) },
+      close() { this.closed += 1 },
+    }
+  }
+  const firstWatcher = fakeWatcher()
+  const dirWatcher = fakeWatcher()
+  const originalWatch = fs.watch
+  let calls = 0
+  fs.watch = () => {
+    calls += 1
+    if (calls === 1) return firstWatcher
+    if (calls === 2) throw new Error('ENOENT')
+    return dirWatcher
+  }
+  try {
+    const watcher = watchRuleConfigFiles(
+      [path.join(dir, 'a.yaml'), path.join(dir, 'b.yaml')],
+      () => {},
+      { logger: { warn: (line) => warnings.push(String(line)) } },
+    )
+    try {
+      assert.equal(calls, 3, 'b.yaml should fall back to watching its directory')
+      const eperm = Object.assign(new Error('EPERM: operation not permitted, watch'), { code: 'EPERM' })
+      assert.doesNotThrow(() => firstWatcher.emit('error', eperm))
+      assert.doesNotThrow(() => dirWatcher.emit('error', eperm))
+      assert.equal(firstWatcher.closed, 1)
+      assert.equal(dirWatcher.closed, 1)
+      assert.equal(warnings.length, 2)
+      assert.match(warnings[0], /watcher error on .*a\.yaml/)
+    } finally {
+      watcher.stop()
+    }
+  } finally {
+    fs.watch = originalWatch
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('插件：rulesFile 生效、reloadRules 重读、ruleConfigStatus 报告来源', async () => {
   const dir = tmpDir('fang-rules-plugin-')
   const previous = process.env.DSH_FANG_ROLE
