@@ -1,3 +1,22 @@
+## v3.13.21（2026-12-30）
+**主题：修复元主 Web 被页面级游离 `<textarea>` 触发整页隐藏白屏（Safari + 豆包扩展实机复现）**
+
+### 变更
+- **整页白屏修复（EB-47）**：`client.js` 的 `hideComposer()` 兜底不再直接取 `textarea.parentElement?.parentElement`。豆包 Safari 扩展在 `<body>` 末尾注入无 composer 包裹层的游离 `<textarea>` 时，旧逻辑会取到 `<html>`，给 `<html>` 打上 `data-fang-essence-hidden="1"`、`hidden`、`aria-hidden="true"` 与 `display: none !important`，导致元主 Web 开启瞬间闪白后整页不可用；现在兜底仅接受位于 `<body>` 内的 parent/grand 容器，并显式跳过 `body`/`documentElement`。
+- **回归测试**：`test/client-essence-locks.test.mjs` 新增「body 末尾游离 textarea」用例，断言 html/body 不被隐藏或标记、游离 textarea 不被隐藏、真实 composer 仍正常隐藏。
+- 版本钉：`package.json` → `3.13.21`、`package-lock.json`、`src/kernel/types.mjs`、`test/kernel.test.mjs`、`test/plugins-shape.test.mjs`、`test/role-extensions.test.mjs`、`test/install-docs.test.mjs`、`README.md`。
+- 文档：`docs/CHANGELOG.md`、`docs/ERROR-BOOK.md`（EB-47）、`docs/AUDIT-v3.13.21.md`、`docs/RELEASE-v3.13.21.md`。
+
+### 验证
+- 定向回归：`test/client-essence-locks.test.mjs` 5/5 pass，合并 `test/browser-open-refusal.test.mjs` 9/9 pass（vm）。
+- Playwright WebKit（macOS，webkit v2413）端到端复现：旧客户端 + 注入游离 textarea → `<html>` 被 `display: none !important`/`hidden` 隐藏（白屏复现）；替换为修复后的 `client.js` 片段 → `<html>` 样式恢复正常、页面完整显示插件管理页。
+- 全量测试、门禁、构建与三方发布记录见 `docs/AUDIT-v3.13.21.md` 与 `docs/RELEASE-v3.13.21.md`。
+
+### 边界
+- 只修 `client.js` 的 composer 兜底隐藏范围；不改豆包扩展，不改 DSH 宿主，不改真实 profile；发布动作按用户当次明确指令 `三方发布，v3.13.21` 执行。
+
+---
+
 ## v3.13.20（2026-12-30）
 **主题：适配官方 DSH v0.4.0-rc.2 与 TwinsEarth Harness 3.4.5 beta —— 修完 EB-46 七项现场故障（分身崩溃/缺权限模式/AI 监狱不可用/元主 Web 崩溃/pnpm 无匹配版本/cuaAccess 不可用/混合 patch 解析失败）**
 

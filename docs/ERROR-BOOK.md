@@ -879,3 +879,23 @@ client half 不加载，侧栏与主面板整体不出现（见 `docs/CHANGELOG.
 **状态**：已随 `v3.13.20` 三方发布（2026-12-30）：npm `@twinsearth/fang-dsh-plugin@3.13.20`（latest，tarball sha256 `3a40300af80b8a2d84fac18f7712742e90a1d7b53b236d7a088720d277d98e1f`）、GitHub Release `v3.13.20`（tag → commit `abc2297`）及 GitHub Packages `3.13.20` 均已上线；隔离克隆启动验证通过，未修改真实 profile，需用户升级插件并重启后由 Fang 启动流程自动自愈。
 
 **教训**：升级 DSH 大版本时，三类“环境状态”必须与源码一起核对：宿主安装新增的 node_modules 根、官方 bundle 目录（含退役列表）、以及 pnpm 工作区/meta-master/profile 的模块树完整性；fork 不能只克隆 `package.json/cordis*.yml` 而漏掉 pnpm 配置，否则插件管理器第一次运行就会搬空镜像模块。
+
+## EB-47 · 2026-12-30 · 元主 Web 在 Safari 打开瞬间闪白后整页不可用（红色）
+
+**现象**：本机点击打开元主 Web 后页面闪一下白屏、整页无法使用；Safari 27.3 页面全白但标题为 `TwinsEarth HARNESS`、URL `http://127.0.0.1:18001/`。用 AppleScript 读取 DOM：`document.documentElement` 带 `data-fang-essence-hidden="1"`、`hidden=""`、`aria-hidden="true"`、`style="... display: none !important;"`，而 root DOM 已完整渲染（约 18 万字符）。`audit.jsonl` 记录本次走系统默认浏览器（`essence-runtime-browser-external`，label `macOS 系统默认浏览器`）。
+
+**根因**：豆包 Safari 扩展在 `<body>` 末尾注入一个没有 `.composer` 包裹层的游离 `<textarea>`（页面中还可见 `DOUBAO-AI-CSUI`、`doubao-ai-translate-image-assistant…`、`doubao-ai-assistant` 等注入元素）。`client.js` 的 `hideComposer()` 兜底为 `textarea.closest('[class*="composer"],[class*="Composer"]') || textarea.parentElement?.parentElement`；对游离 textarea 取到 `parentElement=body`、`parentElement.parentElement=<html>`，于是把 `<html>` 当作 composer 容器打上隐藏标记与 `display: none !important`。刷新后扩展重新注入再次触发，表现为“开启瞬间闪一下白屏”。Chrome/内置 Chromium 无该注入元素，所以此前未复现。
+
+**证据**：
+- 真实 Safari DOM：`document.documentElement` 属性含上述隐藏标记，`root.innerHTML` 完整；Safari 中扩展注入元素与游离 `textarea` 存在。
+- Playwright WebKit（webkit v2413）端到端复现：旧客户端 + body 末尾注入游离 textarea → `htmlStyle` 含 `display: none !important`、`hiddenAttr=1`；替换修复后的 `client.js` → `htmlStyle` 仅 `--dsh-hairline-width: 1px; color-scheme: light;`、`htmlDisplay=block`、`hiddenAttr=null`，页面正常显示插件管理页。
+- 回归测试：修复前新增用例失败 `html must never be hidden`；修复后 `test/client-essence-locks.test.mjs` 5/5 pass，合并 `test/browser-open-refusal.test.mjs` 9/9 pass。
+
+**防线**：
+1. `client.js` 的 `hideComposer()` 兜底只允许落在 `<body>` 内的 parent/grand 容器（`fallback = [grand, parent].find((node) => node && node !== doc.body && node !== doc.documentElement) ?? null`），并在隐藏前显式跳过 `box === doc.body || box === doc.documentElement`。
+2. 新增回归测试 `test/client-essence-locks.test.mjs`「stray page-level textarea must not hide html/body」，断言 html/body 不被 hidden 或标记、游离 textarea 不被当作 composer、真实 composer 仍正常隐藏。
+3. 后续排查元主 Web 白屏时，先在真实宿主浏览器（含扩展环境）检查 `document.documentElement` 的 `hidden`/`data-fang-essence-hidden`/`style.display`；由宿主机外页面注入元素反推 `hideComposer()` 匹配范围，不要只测无扩展的内置 Chromium。
+
+**状态**：源码修复已提交（`b22e0c5`），准备随 `v3.13.21` 三方发布；未改本机已安装的 3.13.20 插件文件，待用户升级插件并重启后生效。
+
+**教训**：面向宿主页面的 DOM 隐藏逻辑必须防御“页面外注入元素”；用 `parentElement.parentElement` 做兜底前必须确认不会越过 `body`/`html`，任何可能隐藏 `documentElement` 的路径都要被硬性拒绝。
