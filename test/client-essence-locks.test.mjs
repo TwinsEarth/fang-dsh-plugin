@@ -101,6 +101,30 @@ if (!JSDOM) {
     } finally { dispose() }
   })
 
+  test('essence locks: stray page-level textarea must not hide html/body', async () => {
+    const { window, plugin } = makeHarness({ role: 'essence' })
+    const nodes = seedSidebar(window)
+    // 实机（Safari + 豆包扩展）：扩展会在 body 末尾注入一个没有 composer 包裹层的 <textarea>。
+    // 旧逻辑 textarea.parentElement?.parentElement 对它会取到 <html>，把整页 display:none!important。
+    const stray = window.document.createElement('textarea')
+    stray.id = 'injected-assistant-textarea'
+    window.document.body.appendChild(stray)
+    const dispose = plugin.__mountEssenceUiLocks()
+    try {
+      await waitFor(() => window.document.documentElement.getAttribute('data-fang-essence-locks') === 'applied')
+      await waitFor(() => nodes.composer.hidden === true)
+      await new Promise((r) => setTimeout(r, 100))
+      const html = window.document.documentElement
+      const body = window.document.body
+      assert.notEqual(html.style.display, 'none', 'html must never be hidden')
+      assert.equal(html.hidden, false, 'html.hidden must stay false')
+      assert.equal(html.getAttribute('data-fang-essence-hidden'), null, 'html must not be marked essence-hidden')
+      assert.equal(body.hidden, false, 'body must stay visible')
+      assert.equal(body.getAttribute('data-fang-essence-hidden'), null, 'body must not be marked essence-hidden')
+      assert.equal(stray.hidden, false, 'stray injected textarea must not be treated as composer')
+    } finally { dispose() }
+  })
+
   test('essence locks: click on hidden workspace row is swallowed', async () => {
     const { window, plugin } = makeHarness({ role: 'essence' })
     const { nav } = seedSidebar(window)

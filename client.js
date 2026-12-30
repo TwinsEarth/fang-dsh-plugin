@@ -9128,8 +9128,13 @@ html[data-fang-overlays="hidden"] .fang-console .toast{display:none!important}
       const hideComposer = () => {
         if (disposed || !active) return
         for (const textarea of doc.querySelectorAll('textarea')) {
-          const box = textarea.closest('[class*="composer"],[class*="Composer"]') || textarea.parentElement?.parentElement
-          if (!box) continue
+          const parent = textarea.parentElement
+          const grand = parent?.parentElement ?? null
+          // 兜底只允许落在 body 内的容器上：页面注入的游离 <textarea>（如 Safari 里的豆包扩展）
+          // 直接挂在 body 下时，旧逻辑 parentElement.parentElement 会取到 <html> 并把整页隐藏。
+          const fallback = [grand, parent].find((node) => node && node !== doc.body && node !== doc.documentElement) ?? null
+          const box = textarea.closest('[class*="composer"],[class*="Composer"]') || fallback
+          if (!box || box === doc.body || box === doc.documentElement) continue
           if (box.dataset.fangEssenceHidden === '1') continue
           box.dataset.fangEssenceHidden = '1'
           box.hidden = true
