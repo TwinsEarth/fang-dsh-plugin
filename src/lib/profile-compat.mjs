@@ -111,26 +111,114 @@ export function resolveCoreScope({ profileDir = '', roots = [], fallback = DEEPS
  */
 export function stockCoreRoots({ cliPath = '', env = process.env } = {}) {
   const roots = new Set()
+  const addAsar = (asarPath) => {
+    // Harness/Scaffold packs DSH core under app.asar/dsh/node_modules and its own
+    // AgentOS/desktop bundles under app.asar/node_modules. Both are readable through
+    // Electron's asar-aware fs in the host/fork process; excluding the second root made
+    // dsh-agentos-bundle look missing and get dropped from fork profiles.
+    if (!asarPath) return
+    roots.add(path.join(asarPath, 'dsh', 'node_modules'))
+    roots.add(path.join(asarPath, 'node_modules'))
+  }
   const resources = String(env?.DSH_RESOURCES_PATH ?? '').trim()
     || (typeof process.resourcesPath === 'string' ? process.resourcesPath : '')
-  if (resources) {
-    roots.add(path.join(resources, 'app.asar', 'dsh', 'node_modules'))
-  }
+  if (resources) addAsar(path.join(resources, 'app.asar'))
   const appRoot = String(env?.DSH_APP_ROOT ?? '').trim()
-  if (appRoot) {
-    roots.add(appRoot.endsWith('app.asar')
-      ? path.join(appRoot, 'dsh', 'node_modules')
-      : path.join(appRoot, 'app.asar', 'dsh', 'node_modules'))
-  }
+  if (appRoot) addAsar(appRoot.endsWith('app.asar') ? appRoot : path.join(appRoot, 'app.asar'))
   const cli = String(cliPath ?? '').trim()
   if (cli) {
     const dir = path.dirname(path.resolve(cli))
-    // resources/runtime/cli/bin/dsh[.cmd] -> resources/app.asar/dsh/node_modules
-    roots.add(path.resolve(dir, '..', '..', '..', 'app.asar', 'dsh', 'node_modules'))
-    // Older/short layouts: resources/runtime/bin/dsh -> resources/app.asar/dsh/node_modules
-    roots.add(path.resolve(dir, '..', '..', 'app.asar', 'dsh', 'node_modules'))
+    // resources/runtime/cli/bin/dsh[.cmd] -> resources/app.asar/{dsh/node_modules,node_modules}
+    addAsar(path.resolve(dir, '..', '..', '..', 'app.asar'))
+    // Older/short layouts: resources/runtime/bin/dsh -> resources/app.asar/{...}
+    addAsar(path.resolve(dir, '..', '..', 'app.asar'))
   }
   return [...roots]
+}
+
+/**
+ * Official DSH bundles offered by the plugin manager as optional/experimental in
+ * DSH 0.4.0-rc.x (read from @deepseek-ai/dsh-official-bundles when the installation
+ * exposes it).  Retired bundles such as dsh-cua-bundle / personalized-recommendations /
+ * ralph / deepseek-chat-import must never be re-injected: DSH removes them itself and
+ * re-adding dsh-cua-bundle makes its migration force ui-cua enabled=true, which then
+ * fails on Harness installations without the signed CUA helper (cuaAccess unavailable).
+ */
+export const CURRENT_OFFICIAL_EXPERIMENTAL_BUNDLES = Object.freeze([
+  '@deepseek-ai/dsh-timeline',
+  '@deepseek-ai/dsh-office-frame-forwarding-bundle',
+  '@deepseek-ai/dsh-experimental-session-search',
+  '@deepseek-ai/dsh-experimental-terminal-bundle',
+  '@deepseek-ai/dsh-experimental-badge-skill-bundle',
+  '@deepseek-ai/dsh-experimental-session-titles-bundle',
+  '@deepseek-ai/dsh-experimental-voice-input-bundle',
+  '@deepseek-ai/dsh-read-aloud-bundle',
+  '@deepseek-ai/dsh-experimental-cot-translation-bundle',
+  '@deepseek-ai/dsh-experimental-auto-review',
+  '@deepseek-ai/dsh-experimental-inspector-profile',
+  '@deepseek-ai/dsh-experimental-liveshare',
+  '@deepseek-ai/dsh-experimental-plugin-market-bundle',
+  '@deepseek-ai/dsh-experimental-tool-worktree',
+  '@deepseek-ai/dsh-experimental-forge-bundle',
+  '@deepseek-ai/dsh-session-auto-resume',
+  '@deepseek-ai/dsh-client-ui-connectors',
+  '@deepseek-ai/dsh-client-ui-exec-host',
+])
+
+export const RETIRED_OFFICIAL_BUNDLES = Object.freeze([
+  '@deepseek-ai/dsh-experimental-schedule-bundle',
+  '@deepseek-ai/dsh-experimental-agent-team-profile',
+  '@deepseek-ai/dsh-experimental-ralph-bundle',
+  '@deepseek-ai/dsh-personalized-recommendations',
+  '@deepseek-ai/dsh-cua-bundle',
+  '@deepseek-ai/dsh-deepseek-chat-import',
+])
+
+function parseQuotedConstSet(text, constantName) {
+  const source = String(text ?? '')
+  const pattern = new RegExp(`const\\s+${constantName}\\s*=\\s*new Set\\(\\[([\\s\\S]*?)\\]\\)`)
+  const match = pattern.exec(source)
+  if (!match) return null
+  const names = [...match[1].matchAll(/['"]([^'"]+)['"]/g)].map((item) => item[1])
+  return names.length > 0 ? names : null
+}
+
+/** Read the installed DSH's own official bundle catalog (source text, no module import). */
+export function readOfficialBundleCatalog({ cliPath = '', env = process.env } = {}) {
+  for (const root of stockCoreRoots({ cliPath, env })) {
+    const candidates = [
+      path.join(root, '@deepseek-ai', 'dsh-official-bundles', 'lib', 'index.js'),
+      path.join(root, '@deepseek-ai', 'dsh-official-bundles', 'src', 'index.ts'),
+    ]
+    for (const file of candidates) {
+      let text = ''
+      try { text = fs.readFileSync(file, 'utf8') } catch { continue }
+      const experimental = parseQuotedConstSet(text, 'EXPERIMENTAL_BUNDLES')
+      if (!experimental) continue
+      const retired = parseQuotedConstSet(text, 'RETIRED_BUNDLES') ?? [...RETIRED_OFFICIAL_BUNDLES]
+      return { source: file, experimental, retired }
+    }
+  }
+  return { source: '', experimental: [...CURRENT_OFFICIAL_EXPERIMENTAL_BUNDLES], retired: [...RETIRED_OFFICIAL_BUNDLES] }
+}
+
+/**
+ * Official experimental/optional bundle names that the running install actually carries.
+ * Uses the installed catalog when readable and filters out packages absent from the
+ * inspected stock roots; falls back to the verified 0.4.x list for offline/unit use.
+ */
+export function officialExperimentalBundles({ roots = [], cliPath = '', env = process.env } = {}) {
+  const catalog = readOfficialBundleCatalog({ cliPath, env })
+  const stock = stockCoreRoots({ cliPath, env })
+  const inspect = [...new Set([...(Array.isArray(roots) ? roots : []), ...stock])]
+  const inspectable = inspect.some((root) =>
+    fs.existsSync(path.join(root, '@deepseek-ai', 'dsh-official-bundles', 'package.json'))
+    || fs.existsSync(path.join(root, '@deepseek-ai', 'dsh-base', 'package.json'))
+    || fs.existsSync(path.join(root, '@deepseek-ai', 'dsh-agentos-bundle', 'package.json')))
+  const retired = new Set(catalog.retired)
+  const names = catalog.experimental.filter((name) => !retired.has(name))
+  if (!inspectable) return names
+  return names.filter((name) => Boolean(resolveInstalledPackage(name, inspect, { preferScope: DEEPSEEK_SCOPE })))
 }
 
 /** Installed runtime version, from DSH_VERSION, profile roots, or the stock app.asar. */

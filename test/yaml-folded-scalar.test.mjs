@@ -119,3 +119,38 @@ test('yaml subset: sibling key with colon after value still splits at first sepa
   assert.equal(r.value.url, 'http://127.0.0.1:18000/?token=abc:def')
   assert.deepEqual(r.value['include:mnemon-x'], { config: {} })
 })
+
+test('yaml subset: multi-line JSON flow sequence rows (- { ... }) parse without errors', () => {
+  // 2026-12-30 回归：DSH/Fang 写出的 cordis.patch.yml 为 `- { ...多行 JSON... }` 与
+  // `- id:` 块项混合；旧解析器把 `- {` 当标量，整份 patch errors>0，启动前清理会把
+  // ui-chat/theme/ai-prison 等全部配置行丢掉。
+  const src = [
+    '- {',
+    '    "id": "ui-chat",',
+    '    "name": "@deepseek-ai/dsh-client-ui-chat",',
+    '    "config": { "transcriptView": "compact" },',
+    '    "disabled": false',
+    '  }',
+    '- {',
+    '    "id": "modules",',
+    '    "config": {',
+    '      "stagedLoading": [',
+    '        { "delayMs": 30000, "packages": ["@twinsearth/fang-dsh-plugin"] }',
+    '      ]',
+    '    }',
+    '  }',
+    '- id: ui-cua',
+    '  name: "@deepseek-ai/dsh-cua"',
+    '  config:',
+    '    enabled: false',
+    '',
+  ].join('\n')
+  const r = parseYamlSubset(src)
+  assert.deepEqual(r.errors, [])
+  assert.equal(r.value.length, 3)
+  assert.equal(r.value[0].id, 'ui-chat')
+  assert.equal(r.value[0].config.transcriptView, 'compact')
+  assert.equal(r.value[1].config.stagedLoading[0].delayMs, 30000)
+  assert.equal(r.value[2].id, 'ui-cua')
+  assert.equal(r.value[2].config.enabled, false)
+})

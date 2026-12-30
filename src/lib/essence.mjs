@@ -30,6 +30,7 @@ import { parseYamlSubset } from './rule-registry.mjs'
 import { KeyedMutex } from './mutex.mjs'
 import { Semaphore } from './semaphore.mjs'
 import { enforceCoreUiEntries, isCoreUiPluginName } from './core-ui-plugins.mjs'
+import { CURRENT_OFFICIAL_EXPERIMENTAL_BUNDLES, RETIRED_OFFICIAL_BUNDLES, officialExperimentalBundles } from './profile-compat.mjs'
 
 export const ESSENCE_VERSION = '1.0.0'
 
@@ -38,28 +39,16 @@ export const OFFICIAL_ESSENCE_ID = 'essence-official-dev'
 export const OFFICIAL_ESSENCE_NAME = '开发者推荐（官方）'
 export const OFFICIAL_ESSENCE_MIN_TIER = 'vip100'
 /**
- * 2026-11-22：DSH 插件页「实验性插件」的完整官方包集合（来自 DSH client 的
- * EXPERIMENTAL_BUNDLES，含不带 experimental 前缀的 personalized/cua/chat-import）。
- * 官方/分身都必须启用这整组，而不是只匹配 `@deepseek-ai/dsh-experimental-*`。
+ * 官方推荐原身与分身默认启用的官方实验性/可选 bundle 集合（DSH 0.4.x）。
+ * 旧版本曾在此硬编码已退役的 personalized-recommendations / cua-bundle /
+ * ralph / deepseek-chat-import，导致每次派生都重新注入退役 bundle：
+ * dsh-cua-bundle 会被 DSH 迁移成 ui-cua.enabled=true，在没有签名 CUA helper 的
+ * Harness 安装里留下 cuaAccess 不可用。运行时应优先读取安装内的官方目录，
+ * 这里保留同版本的静态回退与退役名单供清理使用。
  */
 export const NODE_COMPAT_BUNDLE = '@twinsearth/dsh-fang-node-compat'
-export const OFFICIAL_EXPERIMENTAL_BUNDLES = Object.freeze([
-  '@deepseek-ai/dsh-personalized-recommendations',
-  '@deepseek-ai/dsh-cua-bundle',
-  '@deepseek-ai/dsh-experimental-voice-input-bundle',
-  '@deepseek-ai/dsh-experimental-auto-review',
-  '@deepseek-ai/dsh-experimental-inspector-profile',
-  '@deepseek-ai/dsh-experimental-forge-bundle',
-  '@deepseek-ai/dsh-experimental-tool-worktree',
-  '@deepseek-ai/dsh-experimental-cot-translation-bundle',
-  '@deepseek-ai/dsh-experimental-session-search',
-  '@deepseek-ai/dsh-experimental-session-titles-bundle',
-  '@deepseek-ai/dsh-experimental-badge-skill-bundle',
-  '@deepseek-ai/dsh-experimental-ralph-bundle',
-  '@deepseek-ai/dsh-experimental-plugin-market-bundle',
-  '@deepseek-ai/dsh-experimental-liveshare',
-  '@deepseek-ai/dsh-deepseek-chat-import',
-])
+export const OFFICIAL_EXPERIMENTAL_BUNDLES = Object.freeze([...CURRENT_OFFICIAL_EXPERIMENTAL_BUNDLES])
+export const OFFICIAL_RETIRED_BUNDLES = Object.freeze([...RETIRED_OFFICIAL_BUNDLES])
 /** 官方推荐原身预装的默认插件条目（v3.0.7：自定义清单，安装≠激活）。 */
 export const DEFAULT_OFFICIAL_PATCH_ENTRIES = Object.freeze([
   // 安装但不激活（用户 2026-11-22 更新清单）
@@ -630,11 +619,13 @@ export class EssenceManager {
         shadows.push({ id: String(mirrorId), name: entry.name, disabled: true })
       }
     }
+    const liveOfficial = officialExperimentalBundles({})
+    const liveSet = new Set(liveOfficial)
     const experimentalNames = [...new Set([
-      ...OFFICIAL_EXPERIMENTAL_BUNDLES,
+      ...liveOfficial,
       ...(installed ?? [])
         .map((entry) => String(entry?.name ?? entry?.spec ?? entry?.id ?? ''))
-        .filter((name) => /^@deepseek-ai\/dsh-experimental-/.test(name)),
+        .filter((name) => liveSet.has(name)),
     ])]
     const mirrorEntries = mirror.patchEntries ?? []
     const experimental = experimentalNames.map((name) => {
@@ -645,12 +636,16 @@ export class EssenceManager {
         disabled: false,
       }
     })
-    // 官方 profile 的 bundles 必须显式包含所有实验性包；仅写 patch 行不够
+    // 官方 profile 的 bundles 必须显式包含当前安装实际携带的实验性包；仅写 patch 行不够
     // （插件页按 dsh.profile.bundles/EXPERIMENTAL_BUNDLES 判断是否已启用）。
-    const expBundles = new Set(OFFICIAL_EXPERIMENTAL_BUNDLES)
+    // 同时剔除 DSH 已退役/移除的旧官方实验 bundle，避免下次启动又被迁移或加载失败。
+    const expBundles = new Set(liveOfficial)
     overlay.packageJson.dsh = overlay.packageJson.dsh && typeof overlay.packageJson.dsh === 'object' ? overlay.packageJson.dsh : {}
     overlay.packageJson.dsh.profile = overlay.packageJson.dsh.profile && typeof overlay.packageJson.dsh.profile === 'object' ? overlay.packageJson.dsh.profile : {}
-    const bundles = Array.isArray(overlay.packageJson.dsh.profile.bundles) ? [...overlay.packageJson.dsh.profile.bundles] : []
+    const previousBundles = Array.isArray(overlay.packageJson.dsh.profile.bundles) ? overlay.packageJson.dsh.profile.bundles : []
+    const retiredSet = new Set(OFFICIAL_RETIRED_BUNDLES)
+    const bundles = previousBundles.filter((name) => !retiredSet.has(String(name))
+      && !(/^@deepseek-ai\/(dsh-experimental-|dsh-personalized|dsh-cua-|dsh-deepseek-chat-import)/.test(String(name)) && !expBundles.has(String(name))))
     for (const name of expBundles) if (!bundles.includes(name)) bundles.push(name)
     // 2026-11-22：把 fang 放到 base/web 之后、实验性 bundle 之前。experimental-inspector
     // 会在加载时观察 globalThis.fetch；fang 的 node-compat 必须先运行，否则 Node 26 直接报

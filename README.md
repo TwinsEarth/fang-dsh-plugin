@@ -17,7 +17,7 @@ dsh plugin --profile web add @twinsearth/fang-dsh-plugin
 
 安装后重启 DSH 宿主，刷新页面即可看到「瓮城」入口。npm 包名：`@twinsearth/fang-dsh-plugin`。
 
-> 当前发布线：**v3.13.9**（2026-12-30，适配官方 DSH 0.4.0-rc.2 与 TwinsEarth Harness 3.4.5：修复分身未继承 `DSH_PLATFORM_VERSION` 被兼容性检查跳过加载导致的 `fork-adapter-unavailable`，并让发布包保留 `engines.dsh`。）
+> 当前发布线：**v3.13.20**（2026-12-30，适配官方 DSH 0.4.0-rc.2 与 TwinsEarth Harness 3.4.5 beta：修复 `DSH_PLATFORM_VERSION` 继承与 `engines.dsh` 保留，并修复 EB-46 七项现场故障——退役实验 bundle 回灌、fork 缺 pnpm 配置被搬空、模板同步漏包、stock 根缺失、`cuaAccess` 不可用与混合 patch 解析失败。）
 > [v3.8.2 数据根迁移](#升级到-v382数据根迁移必读) 与 [安装/升级向导](docs/INSTALL.md)。
 
 > Dsh-瓮城，诞生于一群热爱折腾、也被折腾过无数次的极客之手。

@@ -67,8 +67,9 @@ import { matchesProcessIdentity } from '../lib/process-identity.mjs'
 import { DEFAULT_FORK_SEED, applyForkSeedToProfile } from '../lib/fork-seed.mjs'
 import { loadAcceleratedKnownEventTypes, normalizeCoreMode, pruneAliasStubs, sanitizeAcceleratedForkSessions, writeAcceleratedForkProfile } from '../lib/accelerated-fork.mjs'
 import { pruneStockCoreModules } from '../lib/stock-core.mjs'
-import { OFFICIAL_EXPERIMENTAL_BUNDLES, NODE_COMPAT_BUNDLE, parsePatchEntries, serializePatchEntries } from '../lib/essence.mjs'
-import { DEEPSEEK_SCOPE, DSH_SCOPES, TWINSEARTH_SCOPE, engineRangeOf, normalizeProfilePackage, packageBasename, packageScope, resolveCoreScope, resolveDshVersion, resolveInstalledPackage, satisfiesDshRange, scopeVariant } from '../lib/profile-compat.mjs'
+import { OFFICIAL_EXPERIMENTAL_BUNDLES, OFFICIAL_RETIRED_BUNDLES, NODE_COMPAT_BUNDLE, parsePatchEntries, serializePatchEntries } from '../lib/essence.mjs'
+import { ensureEssenceRuntimePnpmConfig } from '../lib/pnpm-store.mjs'
+import { DEEPSEEK_SCOPE, DSH_SCOPES, TWINSEARTH_SCOPE, engineRangeOf, normalizeProfilePackage, officialExperimentalBundles, packageBasename, packageScope, resolveCoreScope, resolveDshVersion, resolveInstalledPackage, satisfiesDshRange, scopeVariant, stockCoreRoots } from '../lib/profile-compat.mjs'
 import { accelNodeModulesRoot, acceleratedCoreInfo, installAcceleratedCore, resolveAcceleratedCore } from '../lib/accelerated-install.mjs'
 
 // Windows system tools are not guaranteed to be on PATH (the Doubao agent shell, for
@@ -591,12 +592,12 @@ function probePortFree(port, { host = PORT_HOST, timeoutMs = PORT_PROBE_TIMEOUT_
 const STAGED_LOADING_BUNDLES = [
   {
     delayMs: 30000,
-    bundles: ['@twinsearth/fang-dsh-plugin', '@deepseek-ai/dsh-personalized-recommendations'],
+    bundles: ['@twinsearth/fang-dsh-plugin'],
   },
   {
     delayMs: 60000,
-    // 用户把个性化推荐归入内置插件；官方实验集合的其余 14 个 bundle 才延迟 60 秒。
-    bundles: OFFICIAL_EXPERIMENTAL_BUNDLES.filter(name => name !== '@deepseek-ai/dsh-personalized-recommendations'),
+    // 官方实验/可选集合（按 DSH 当前目录，不含已退役 bundle）。
+    bundles: OFFICIAL_EXPERIMENTAL_BUNDLES,
   },
   {
     delayMs: 100000,
@@ -857,9 +858,10 @@ export function normalizeProfilePatchScope(profileDir, { roots = [], dshVersion 
  * Stock official bundles are trusted when app.asar hides their manifests.
  */
 export function applyForkProfileCompatibility(profileDir, { roots = [], dshVersion = '', coreScope = DEFAULT_CORE_SCOPE, bundleName = DEFAULTS.bundleName } = {}) {
-  const trustedNames = [...OFFICIAL_EXPERIMENTAL_BUNDLES]
-  const result = normalizeProfilePackage({ profileDir, roots, dshVersion, coreScope, trustedNames })
-  const patch = normalizeProfilePatchScope(profileDir, { roots, dshVersion, coreScope })
+  const inspectRoots = [...new Set([...(Array.isArray(roots) ? roots : []), ...stockCoreRoots({ env: process.env })])]
+  const trustedNames = officialExperimentalBundles({ roots: inspectRoots })
+  const result = normalizeProfilePackage({ profileDir, roots: inspectRoots, dshVersion, coreScope, trustedNames })
+  const patch = normalizeProfilePatchScope(profileDir, { roots: inspectRoots, dshVersion, coreScope })
   return {
     ...result,
     coreScope,
@@ -870,6 +872,178 @@ export function applyForkProfileCompatibility(profileDir, { roots = [], dshVersi
     error: result.error ?? patch.error ?? null,
   }
 }
+
+/**
+ * 2026-12-30: pnpm 在 fork profile 里把镜像来的包移到 node_modules/.ignored
+ * （缺 pnpm-workspace.yaml / .modules.yaml 时视为“其他包管理器安装”），随后
+ * @twinsearth 与 @deepseek-ai 目录被清空，fork 内 W2M/AI 监狱/fang web-entry 全部
+ * 无法解析。对模板/母体顶层 node_modules 中每个可见包做一次只读索引：
+ *  - fork node_modules 缺失但 .ignored 里有同名包 → 移回原位；
+ *  - fork node_modules 缺失且模板/母体有 → 链接回原位（不改模板）。
+ * 只处理模板/母体本来就有的包，不把无关历史包从 .ignored 放回。
+ */
+function collectTopLevelPackages(modulesDir, { maxDepth = 3 } = {}) {
+  const index = new Map()
+  const walk = (dir, depth) => {
+    if (depth > maxDepth) return
+    let entries = []
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }) } catch { return }
+    for (const entry of entries) {
+      if (!entry.name || entry.name.startsWith('.')) continue
+      const abs = path.join(dir, entry.name)
+      let st
+      try { st = fs.lstatSync(abs) } catch { continue }
+      const isDir = st.isDirectory() || (st.isSymbolicLink() && exists(path.join(abs, 'package.json')))
+      if (!isDir) continue
+      const pkg = readJson(path.join(abs, 'package.json'), null)
+      if (pkg && typeof pkg.name === 'string' && pkg.name) {
+        if (!index.has(pkg.name)) index.set(pkg.name, abs)
+        continue
+      }
+      // scope dir or .ignored wrapper: keep walking
+      walk(abs, depth + 1)
+    }
+  }
+  walk(String(modulesDir ?? ''), 0)
+  return index
+}
+
+function healIgnoredProfileModules(profileDir, { sourceModulesDirs = [] } = {}) {
+  const modules = path.join(String(profileDir), 'node_modules')
+  if (!exists(modules)) return { ok: false, error: 'node-modules-missing', restored: [], linked: [] }
+  const ignored = path.join(modules, '.ignored')
+  const ignoredIndex = exists(ignored) ? collectTopLevelPackages(ignored) : new Map()
+  const sources = sourceModulesDirs.map((dir) => String(dir ?? '')).filter((dir) => dir && exists(dir))
+  const sourceIndex = new Map()
+  for (const dir of sources) {
+    for (const [name, abs] of collectTopLevelPackages(dir)) if (!sourceIndex.has(name)) sourceIndex.set(name, abs)
+  }
+  const restored = []
+  const linked = []
+  const expected = new Set([...sourceIndex.keys(), ...ignoredIndex.keys()])
+  for (const name of expected) {
+    const dest = path.join(modules, ...String(name).split('/'))
+    if (exists(dest)) continue
+    const ignoredDir = ignoredIndex.get(name)
+    const sourceDir = sourceIndex.get(name)
+    if (ignoredDir && fs.existsSync(ignoredDir)) {
+      try {
+        ensureDir(path.dirname(dest))
+        fs.renameSync(ignoredDir, dest)
+        restored.push(name)
+        continue
+      } catch { /* fall through to link */ }
+    }
+    if (sourceDir && fs.existsSync(path.join(sourceDir, 'package.json'))) {
+      try {
+        ensureDir(path.dirname(dest))
+        fs.symlinkSync(sourceDir, dest, process.platform === 'win32' ? 'junction' : 'dir')
+        linked.push(name)
+      } catch { /* best effort; DSH may still resolve via other roots */ }
+    }
+  }
+  return { ok: true, restored, linked, ignoredFound: ignoredIndex.size, sources: sources.length }
+}
+
+function ensureForkPnpmConfig(profileDir, { sourceModulesDirs = [] } = {}) {
+  const modules = path.join(String(profileDir), 'node_modules')
+  if (!exists(modules)) return { ok: false, error: 'node-modules-missing' }
+  const candidates = [modules, ...sourceModulesDirs.map((dir) => String(dir ?? ''))].filter((dir) => dir && exists(path.join(dir, '.modules.yaml')))
+  const source = candidates[0] ?? modules
+  return ensureEssenceRuntimePnpmConfig({
+    profileDir,
+    modulesDir: modules,
+    sourceModulesDir: source,
+    manifestSourceDir: source,
+    nodeLinker: 'hoisted',
+  })
+}
+
+function applyForkExperimentalSurface(profileDir, { roots = [], coreScope = DEFAULT_CORE_SCOPE, dshVersion = '' } = {}) {
+  try {
+    const pkgFile = path.join(String(profileDir), 'package.json')
+    const patchFile = path.join(String(profileDir), 'cordis.patch.yml')
+    const pkg = readJson(pkgFile, null)
+    if (!pkg) return { ok: false, error: 'profile-package-missing' }
+    pkg.dsh = pkg.dsh && typeof pkg.dsh === 'object' ? pkg.dsh : {}
+    pkg.dsh.profile = pkg.dsh.profile && typeof pkg.dsh.profile === 'object' ? pkg.dsh.profile : {}
+    const bundles = Array.isArray(pkg.dsh.profile.bundles) ? [...pkg.dsh.profile.bundles] : []
+    pkg.dependencies = pkg.dependencies && typeof pkg.dependencies === 'object' ? pkg.dependencies : {}
+    pkg.dependencies[NODE_COMPAT_BUNDLE] = pkg.dependencies[NODE_COMPAT_BUNDLE] ?? '^0.1.0'
+    const compat = resolveInstalledPackage(NODE_COMPAT_BUNDLE, roots, { preferScope: TWINSEARTH_SCOPE })
+    if (compat && !bundles.includes(compat.name)) bundles.unshift(compat.name)
+    const inspectRoots = [...new Set([...(Array.isArray(roots) ? roots : []), ...stockCoreRoots({ env: process.env })])]
+    const liveOfficial = officialExperimentalBundles({ roots: inspectRoots })
+    const retiredSet = new Set(OFFICIAL_RETIRED_BUNDLES)
+    const installedOfficial = []
+    const dropped = []
+    for (const canonical of liveOfficial) {
+      const installed = resolveInstalledPackage(scopeVariant(canonical, coreScope), inspectRoots, { preferScope: coreScope })
+      const actual = installed?.name ?? (coreScope === DEEPSEEK_SCOPE && roots.some((r) => exists(path.join(String(r), ...scopeVariant(canonical, DEEPSEEK_SCOPE).split('/'), 'package.json'))) ? scopeVariant(canonical, DEEPSEEK_SCOPE) : '')
+      if (!actual) {
+        dropped.push({ name: canonical, reason: 'bundle-not-installed' })
+        continue
+      }
+      installedOfficial.push(actual)
+      if (!bundles.includes(actual)) bundles.push(actual)
+    }
+    // 清理旧版本写进 profile 的退役/缺失官方实验 bundle（尤其 dsh-cua-bundle：
+    // 留着会让 DSH migrateCuaBundle 把 ui-cua 强制设为 enabled=true → cuaAccess unavailable）。
+    const staleOfficial = (name) => {
+      const text = String(name ?? '')
+      if (retiredSet.has(text)) return true
+      return /^@deepseek-ai\/(dsh-experimental-|dsh-personalized|dsh-cua-|dsh-deepseek-chat-import)/.test(text) && !installedOfficial.includes(text)
+    }
+    const cleanedBundles = bundles.filter((name) => !staleOfficial(name))
+    pkg.dsh.profile.bundles = cleanedBundles
+    writeJsonAtomic(pkgFile, pkg)
+    // 把 node-compat 实际安装到 fork profile；否则 DSH 会跳过第一个 bundle。
+    // 安装态：FANG_ROOT/../dsh-fang-node-compat；仓库态：FANG_ROOT/node_modules/... 或 node-compat/。
+    const compatCandidates = [
+      path.resolve(FANG_ROOT, '..', 'dsh-fang-node-compat'),
+      path.join(FANG_ROOT, 'node_modules', '@twinsearth', 'dsh-fang-node-compat'),
+      path.join(FANG_ROOT, 'node-compat'),
+    ]
+    const compatSource = compatCandidates.find((candidate) => exists(path.join(candidate, 'package.json')))
+    const compatTarget = path.join(String(profileDir), 'node_modules', '@twinsearth', 'dsh-fang-node-compat')
+    if (compatSource && process.env.DSH_FANG_NODE_COMPAT_COPY === '1' && !exists(path.join(compatTarget, 'package.json'))) {
+      ensureDir(path.dirname(compatTarget))
+      copyTree(compatSource, compatTarget)
+    }
+    const canonicalSet = new Set([
+      ...OFFICIAL_EXPERIMENTAL_BUNDLES,
+      ...OFFICIAL_RETIRED_BUNDLES,
+      ...liveOfficial,
+      ...installedOfficial,
+    ].flatMap((name) => [name, scopeVariant(name, TWINSEARTH_SCOPE), scopeVariant(name, DEEPSEEK_SCOPE)]))
+    const entries = parsePatchEntries(exists(patchFile) ? fs.readFileSync(patchFile, 'utf8') : '').entries
+    const hadCuaBundle = bundles.includes('@deepseek-ai/dsh-cua-bundle') || entries.some((entry) => String(entry?.name ?? '') === '@deepseek-ai/dsh-cua-bundle')
+    const kept = entries.filter((entry) => {
+      const id = String(entry?.id ?? '')
+      const name = String(entry?.name ?? '')
+      if (id.startsWith('official-exp-')) return false
+      if (canonicalSet.has(name) || retiredSet.has(name)) return false
+      if (/^@deepseek-ai\/(dsh-experimental-|dsh-personalized|dsh-cua-|dsh-deepseek-chat-import)/.test(name)) return false
+      return true
+    })
+    // migrateCuaBundle 的产物：旧 dsh-cua-bundle 被 DSH 迁移成 ui-cua.config.enabled=true。
+    // Harness 3.4.5 没带 dsh-cua-macos 签名原生 helper，保留 enabled=true 会导致
+    // cuaAccess/systemStatus: Service "cuaAccess" is unavailable；去掉 bundle 后同时还原回 false。
+    if (hadCuaBundle) {
+      for (const entry of kept) {
+        if (String(entry?.id ?? '') !== 'ui-cua') continue
+        if (String(entry?.name ?? '') && String(entry?.name) !== '@deepseek-ai/dsh-cua') continue
+        if (entry?.config?.enabled === true) entry.config = { ...entry.config, enabled: false }
+      }
+    }
+    for (const name of installedOfficial) kept.push({ id: `official-exp-${name.slice(-8)}`, name, disabled: false })
+    fs.writeFileSync(patchFile, `${JSON.stringify(kept, null, 2)}\n`, 'utf8')
+    return { ok: true, coreScope, dshVersion, bundles: installedOfficial.length, dropped }
+  } catch (error) {
+    return { ok: false, error: String(error?.message ?? error) }
+  }
+}
+
 
 export function apply(ctx, config) {
   // v2 deployment matrix: forker is a mother-only organ. Must be the FIRST statement —
@@ -1602,61 +1776,6 @@ export function apply(ctx, config) {
  * v3.10.2: bundle names follow the installed core scope; packages absent from an
  * inspectable accelerated install are not added. Stock app.asar officially trusts
  * the profile's @deepseek-ai scope because its manifests are not on disk. */
-function applyForkExperimentalSurface(profileDir, { roots = [], coreScope = DEFAULT_CORE_SCOPE, dshVersion = '' } = {}) {
-  try {
-    const pkgFile = path.join(String(profileDir), 'package.json')
-    const patchFile = path.join(String(profileDir), 'cordis.patch.yml')
-    const pkg = readJson(pkgFile, null)
-    if (!pkg) return { ok: false, error: 'profile-package-missing' }
-    pkg.dsh = pkg.dsh && typeof pkg.dsh === 'object' ? pkg.dsh : {}
-    pkg.dsh.profile = pkg.dsh.profile && typeof pkg.dsh.profile === 'object' ? pkg.dsh.profile : {}
-    const bundles = Array.isArray(pkg.dsh.profile.bundles) ? [...pkg.dsh.profile.bundles] : []
-    pkg.dependencies = pkg.dependencies && typeof pkg.dependencies === 'object' ? pkg.dependencies : {}
-    pkg.dependencies[NODE_COMPAT_BUNDLE] = pkg.dependencies[NODE_COMPAT_BUNDLE] ?? '^0.1.0'
-    const compat = resolveInstalledPackage(NODE_COMPAT_BUNDLE, roots, { preferScope: TWINSEARTH_SCOPE })
-    if (compat && !bundles.includes(compat.name)) bundles.unshift(compat.name)
-    const installedOfficial = []
-    const dropped = []
-    for (const canonical of OFFICIAL_EXPERIMENTAL_BUNDLES) {
-      const installed = resolveInstalledPackage(scopeVariant(canonical, coreScope), roots, { preferScope: coreScope })
-      const actual = installed?.name ?? (coreScope === DEEPSEEK_SCOPE ? scopeVariant(canonical, DEEPSEEK_SCOPE) : '')
-      if (!actual) {
-        dropped.push({ name: canonical, reason: 'bundle-not-installed' })
-        continue
-      }
-      installedOfficial.push(actual)
-      if (!bundles.includes(actual)) bundles.push(actual)
-    }
-    pkg.dsh.profile.bundles = bundles
-    writeJsonAtomic(pkgFile, pkg)
-    // 把 node-compat 实际安装到 fork profile；否则 DSH 会跳过第一个 bundle。
-    // 安装态：FANG_ROOT/../dsh-fang-node-compat；仓库态：FANG_ROOT/node_modules/... 或 node-compat/。
-    const compatCandidates = [
-      path.resolve(FANG_ROOT, '..', 'dsh-fang-node-compat'),
-      path.join(FANG_ROOT, 'node_modules', '@twinsearth', 'dsh-fang-node-compat'),
-      path.join(FANG_ROOT, 'node-compat'),
-    ]
-    const compatSource = compatCandidates.find((candidate) => exists(path.join(candidate, 'package.json')))
-    const compatTarget = path.join(String(profileDir), 'node_modules', '@twinsearth', 'dsh-fang-node-compat')
-    if (compatSource && process.env.DSH_FANG_NODE_COMPAT_COPY === '1' && !exists(path.join(compatTarget, 'package.json'))) {
-      ensureDir(path.dirname(compatTarget))
-      copyTree(compatSource, compatTarget)
-    }
-    const canonicalSet = new Set(OFFICIAL_EXPERIMENTAL_BUNDLES.flatMap((name) => [name, scopeVariant(name, TWINSEARTH_SCOPE), scopeVariant(name, DEEPSEEK_SCOPE)]))
-    const entries = parsePatchEntries(exists(patchFile) ? fs.readFileSync(patchFile, 'utf8') : '').entries
-    const kept = entries.filter((entry) => {
-      const id = String(entry?.id ?? '')
-      const name = String(entry?.name ?? '')
-      return !id.startsWith('official-exp-') && !canonicalSet.has(name)
-    })
-    for (const name of installedOfficial) kept.push({ id: `official-exp-${name.slice(-8)}`, name, disabled: false })
-    fs.writeFileSync(patchFile, `${JSON.stringify(kept, null, 2)}\n`, 'utf8')
-    return { ok: true, coreScope, dshVersion, bundles: installedOfficial.length, dropped }
-  } catch (error) {
-    return { ok: false, error: String(error?.message ?? error) }
-  }
-}
-
   const spawn = async (opts = {}) => {
     ensureRegistry()
     ensurePorts()
@@ -1877,6 +1996,24 @@ function applyForkExperimentalSurface(profileDir, { roots = [], coreScope = DEFA
       compatRoots = packageRoots(rec.profileDir, cliPath)
       compatDshVersion = resolveDshVersion({ roots: compatRoots, cliPath, env: process.env })
     }
+    // 2026-12-30: repair .ignored-moved packages BEFORE compatibility normalization and
+    // compatibility lookups, and inspect template/mother node_modules as extra roots.
+    // Otherwise a fork whose node_modules was emptied into .ignored loses
+    // @twinsearth/ai-prison-dsh-plugin / w2m / fang-web-entry from its bundles and patch.
+    let forkSourceModuleDirs = []
+    if (rec.coreMode !== 'accelerated') {
+      const motherModulesDir = path.join(String(process.env.DSH_HOME ?? '').trim() || path.join(process.env.HOME ?? process.env.USERPROFILE ?? '', '.Scaffold'), 'profiles', 'desktop', 'node_modules')
+      const templateModulesDir = templateDirForRec ? path.join(templateDirForRec, 'node_modules') : ''
+      forkSourceModuleDirs = [templateModulesDir, motherModulesDir].filter((dir) => dir && exists(dir))
+      for (const dir of forkSourceModuleDirs) {
+        if (!compatRoots.includes(dir)) compatRoots.push(dir)
+      }
+      try {
+        rec.moduleHeal = healIgnoredProfileModules(rec.profileDir, { sourceModulesDirs: forkSourceModuleDirs })
+      } catch (error) {
+        rec.moduleHeal = { ok: false, error: msgOf(error), restored: [], linked: [] }
+      }
+    }
     const detectedCoreScope = resolveCoreScope({ profileDir: rec.profileDir, roots: compatRoots, fallback: DEFAULT_CORE_SCOPE })
     // Core mode decides which installation actually launches. A profile previously
     // written with the other scope is remapped below instead of trusted.
@@ -1905,6 +2042,23 @@ function applyForkExperimentalSurface(profileDir, { roots = [], coreScope = DEFA
         profileCompatCoreScope: compatCoreScope,
         profileCompatDshVersion: compatDshVersion,
       })
+    }
+    // 2026-12-30: stock fork 也必须拥有和元主运行态一致的 pnpm 配置
+    // （pnpm-workspace.yaml: nodeLinker=hoisted / autoInstallPeers=false / storeDir,
+    // .npmrc, node_modules/.modules.yaml）。否则 fork 启动后 DSH 插件管理器一跑 pnpm
+    // 就把镜像包移进 .ignored 并因第三方 peerDeps 自动安装 @deepseek-ai/dsh-settings
+    // >=0.3.0 <0.4.0 报 ERR_PNPM_NO_MATCHING_VERSION，W2M/AI 监狱/fang-web-entry 随之崩。
+    if (rec.coreMode !== 'accelerated') {
+      try {
+        rec.pnpmConfig = ensureForkPnpmConfig(rec.profileDir, { sourceModulesDirs: forkSourceModuleDirs })
+        if (rec.pnpmConfig?.ok !== true) audit(AUDIT.FORK_CREATED, { forkId, forkPnpmConfigError: rec.pnpmConfig?.error ?? 'unknown' })
+      } catch (error) {
+        rec.pnpmConfig = { ok: false, error: msgOf(error) }
+        audit(AUDIT.FORK_CREATED, { forkId, forkPnpmConfigError: rec.pnpmConfig.error })
+      }
+      if (rec.moduleHeal?.restored?.length || rec.moduleHeal?.linked?.length) {
+        audit(AUDIT.FORK_CREATED, { forkId, forkModulesHealed: { restored: rec.moduleHeal.restored, linked: rec.moduleHeal.linked } })
+      }
     }
     // 2026-11-28：分阶段加载对 stock 与 accelerated 都生效；放在实验性 surface 之后，
     // 避免实验性 patch 重写时丢掉 modules 配置。
@@ -2706,4 +2860,7 @@ export const _internals = {
   CLEAN_TEMPLATE_BUNDLES,
   normalizeProfilePatchScope,
   applyForkProfileCompatibility,
+  applyForkExperimentalSurface,
+  healIgnoredProfileModules,
+  ensureForkPnpmConfig,
 }

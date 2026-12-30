@@ -172,3 +172,10 @@ test('v3.12.0/EB-39: version resolves from the stock app.asar through the CLI pa
     assert.equal(resolveDshVersion({ roots: [], cliPath: cli, env: { DSH_VERSION: '0.2.3-alpha.3' } }), '0.2.3-alpha.3')
   } finally { fs.rmSync(root, { recursive: true, force: true }) }
 })
+
+test('2026-12-30: stockCoreRoots includes app.asar root node_modules for dsh-agentos-bundle', () => {
+  const resources = '/opt/TwinsEarth Harness.app/Contents/Resources'
+  const roots = stockCoreRoots({ env: { DSH_RESOURCES_PATH: resources } })
+  assert.ok(roots.includes(path.join(resources, 'app.asar', 'dsh', 'node_modules')))
+  assert.ok(roots.includes(path.join(resources, 'app.asar', 'node_modules')))
+})

@@ -850,3 +850,32 @@ client half 不加载，侧栏与主面板整体不出现（见 `docs/CHANGELOG.
 **状态**：v3.13.7 已修复并三方发布，待用户升级后现场打开分身验证；未改 TOFUTURE 现有 profile。
 
 **教训**：Job Object 的 `childPid` 必须是稳定的浏览器主进程；Chromium/Edge 在兼容层或去提权路径下可能“先起子进程、自己 exit 0”，宿主环境清理与 Job 生命周期设计都要考虑这种自重启。
+
+## EB-46 · 2026-12-30 · Harness 3.4.5-beta + DSH 0.4.0-rc.2 分身/元主七连故障：退役 bundle 回灌、fork 缺 pnpm 配置被搬空、模板同步漏包（红色）
+
+**现象**：在真实 Harness 3.4.5-beta（DSH 0.4.0-rc.2）上同时出现：① 启动分身导致 `@twinsearth/w2m-dsh-plugin` 崩溃；② 分身 Web 缺「智能体宇宙 OS」权限模式；③ 分身内 AI 监狱解析失败 `cannot resolve profile bundle "@twinsearth/ai-prison-dsh-plugin"`；④ 元主 Web 打开瞬间崩溃；⑤/⑦ pnpm 安装报 `ERR_PNPM_NO_MATCHING_VERSION @deepseek-ai/dsh-settings@>=0.3.0 <0.4.0`、`@twinsearth/w2m-dsh-plugin@3.13.6` 在镜像源无匹配；⑥ `cuaAccess/systemStatus: Service "cuaAccess" is unavailable`。
+
+**根因**：
+1. **fork 缺 pnpm 配置被搬空（#1/#3/#5/#7）**：`cloneProfileConfig()` 只克隆 `package.json/cordis*.yml`，stock `forker.spawn` 从未像元主运行态那样调用 `ensureEssenceRuntimePnpmConfig()`；真实 fork profile 没有 `pnpm-workspace.yaml`/`.npmrc`，pnpm 11 按默认 `autoInstallPeers=true` + 非 hoisted 布局把镜像来的 `@twinsearth/*`、`dshmarket` 等移入 `node_modules/.ignored`，并因第三方 peerDeps 自动安装旧 `@deepseek-ai/dsh-settings@>=0.3.0 <0.4.0` 失败中断。`@twinsearth` 被清空后 W2M（100 秒延迟加载）与 AI 监狱都解析不到。
+2. **模板/模块树同步不完整（#3/#4）**：`syncProfileModulesFromMother()` 只复制 `package.json` 的 bundles/dependencies/optionalDependencies 顶层名字，漏掉母体 hoisted 顶层但未直接声明的传递包（`@twinsearth/dsh-fang-web-entry`、`@deepseek-ai/schemastery`、`js-yaml`、`argparse`、`undici` 等）；真实 merged/runtime profile 缺这些包，隔离启动实测 `fang-web-entry` 报 `Cannot find package '@twinsearth/dsh-fang-web-entry'`，`dshmarket` 报 `Cannot find package 'js-yaml'`，元主 Web 崩溃。
+3. **官方实验 bundle 列表过时 + stock 根缺失（#2/#4/#6）**：`OFFICIAL_EXPERIMENTAL_BUNDLES` 仍是 2026-11-22 的旧 15 个，包含 DSH 0.4 已退役的 `dsh-personalized-recommendations`/`dsh-cua-bundle`/`dsh-experimental-ralph-bundle`/`dsh-deepseek-chat-import`；每次都回灌 `dsh-cua-bundle`，DSH `migrateCuaBundle` 将其转成 `ui-cua.config.enabled=true`，而 Harness 安装缺 `dsh-cua-macos` 签名 helper，于是 `cuaAccess` 不可用。`stockCoreRoots()` 只返回 `app.asar/dsh/node_modules`，漏了 Harness 自己的 `app.asar/node_modules`，`dsh-agentos-bundle`/`dsh-desktop-host`/`dsh-client-ui-connectors`/`dsh-office-frame-forwarding-bundle` 被判 `bundle-not-installed` 从 fork 丢弃，导致分身 Web 没有「智能体宇宙 OS」权限模式。
+4. **patch 解析器不识别 `- { ...多行 JSON... }`（#4 加剧）**：真实 fork/runtime `cordis.patch.yml` 是 `- {` 多行 JSON flow 项与 `- id:` 块项混合，`parseYamlSubset` 把 `- {` 当普通标量，整份 patch `errors>0, entries=0`；启动前清理/兼容归一化看不到任何现有行，可能把 `ui-chat/ui-theme/ai-prison` 等全部覆盖丢失。
+
+**证据**：
+- 真实 fork profile 的 `.ignored` 创建于 05:06:59（fork 启动 05:06:05 后 54 秒），内有 `@twinsearth/{ai-prison,w2m,fang-node-compat,dsh-2xray}` 等；pnpm 日志 `operation-GpvzQP` 记录 `Moving <pkg> installed by different package manager to node_modules/.ignored` 与 `ERR_PNPM_NO_MATCHING_VERSION @deepseek-ai/dsh-settings@>=0.3.0 <0.4.0`。
+- 隔离复现：同一组真实 dependencies 在 pnpm 11 下默认失败，加 `--config.auto-install-peers=false` 后生成 lockfile 成功。
+- Electron asar 实测：`app.asar/node_modules/@deepseek-ai/dsh-agentos-bundle/package.json` 存在；`@deepseek-ai/dsh-official-bundles/lib/index.js` 的 `EXPERIMENTAL_BUNDLES` 为 18 个、`RETIRED_BUNDLES` 含 personalized/ralph/chat-import（`dsh-cua-bundle` 已由 `migrate-cua.ts` 退役）。
+- 修复后隔离验证（真实 profile 克隆，未写真实 profile）：元主克隆补齐缺失顶层包并清理退役实验行后，`dsh --profile rt --port 18232 --no-open` 启动日志无 `Cannot find package`/`failed to import`；fork 克隆执行 `healIgnoredProfileModules`（还原 14、链接 8）+ `ensureForkPnpmConfig`（ok）+ `applyForkExperimentalSurface`（18）+ `applyForkProfileCompatibility`（27 个 bundle、0 丢弃），`dsh --profile fork --port 18233 --no-open` 启动无 warning/failed import，`ai-prison`、`w2m`、`dsh-fang-web-entry` 均存在。
+
+**防线**：
+1. `src/lib/profile-compat.mjs`：`stockCoreRoots()` 同时返回 `app.asar/dsh/node_modules` 与 `app.asar/node_modules`；新增 `readOfficialBundleCatalog()`/`officialExperimentalBundles()` 优先从安装内 `dsh-official-bundles` 读取当前实验/退役名单并剔除未安装项；静态回退更新为 0.4.x 的 18 个并单独保留退役名单。
+2. `src/lib/essence.mjs`/`orchestrator.mjs`/`forker.mjs`：不再回灌退役实验 bundle，清理旧 `official-exp-*` 行；发现旧 `dsh-cua-bundle` 时把迁移产物 `ui-cua.config.enabled=true` 还原为 `false`；`repairOfficialEssence`、`applyForkExperimentalSurface`、`applyOfficialExperimentalSurface` 三处统一按动态目录重建。
+3. `src/plugins/forker.mjs`：stock spawn 在兼容归一化前执行 `healIgnoredProfileModules()`（从 `.ignored` 移回镜像包、从模板/母体补齐缺失顶层包，并把模板/母体 node_modules 纳入 `compatRoots`），随后执行 `ensureForkPnpmConfig()` 写 `pnpm-workspace.yaml`（`nodeLinker: hoisted`、`autoInstallPeers: false`、`storeDir`、`minimumReleaseAge: 0`）、`.npmrc` 与 `node_modules/.modules.yaml`。
+4. `src/plugins/orchestrator.mjs`：`syncProfileModulesFromMother()` 改为枚举母体 `node_modules` 全部顶层包（含 scope 子包），不再只复制直接依赖名。
+5. `src/lib/rule-registry.mjs`：`parseYamlSubset` 支持 `- { ...多行 JSON... }` flow 序列项，混合 patch 解析 errors=0。
+6. 回归测试：`test/profile-compat.test.mjs`（stock 双根）、`test/forker-profile-compat.test.mjs`（`.ignored` 还原、pnpm 配置、退役清理）、`test/yaml-folded-scalar.test.mjs`（flow JSON 行）；旧断言 `experimental=15` 更新为 18 并断言 retired 不出现。
+7. 仍需留意：Harness 3.4.5 安装本身缺 `dsh-cua-macos` signed helper（`app.asar.unpacked/.../darwin-arm64/current.json` 不存在）时，CUA 功能不可用属于安装包缺件，本次已避免 Fang 再自动启用它；真实 profile 未改动，需用户升级插件并重启后由 Fang 启动流程自动自愈。
+
+**状态**：源码与回归测试完成，隔离克隆启动验证通过；未发布新版本、未修改真实 profile。
+
+**教训**：升级 DSH 大版本时，三类“环境状态”必须与源码一起核对：宿主安装新增的 node_modules 根、官方 bundle 目录（含退役列表）、以及 pnpm 工作区/meta-master/profile 的模块树完整性；fork 不能只克隆 `package.json/cordis*.yml` 而漏掉 pnpm 配置，否则插件管理器第一次运行就会搬空镜像模块。

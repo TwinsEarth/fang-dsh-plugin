@@ -113,3 +113,82 @@ test('v3.10.2: stock fork keeps official stock names even when accelerated packa
     assert.equal(patch[1].name, '@deepseek-ai/dsh-experimental-auto-review')
   } finally { fs.rmSync(root, { recursive: true, force: true }) }
 })
+
+test('2026-12-30: healIgnoredProfileModules restores pnpm .ignored packages and links missing template packages', () => {
+  const root = tempRoot()
+  try {
+    const profile = path.join(root, 'profile')
+    const modules = path.join(profile, 'node_modules')
+    writePackage(path.join(modules, '.ignored'), '@twinsearth/ai-prison-dsh-plugin')
+    writePackage(path.join(modules, '.ignored'), 'dshmarket')
+    const templateModules = path.join(root, 'template', 'node_modules')
+    writePackage(templateModules, '@twinsearth/w2m-dsh-plugin')
+    writePackage(templateModules, '@deepseek-ai/dsh-agentos-bundle')
+    const result = _internals.healIgnoredProfileModules(profile, { sourceModulesDirs: [templateModules] })
+    assert.equal(result.ok, true)
+    assert.ok(result.restored.includes('@twinsearth/ai-prison-dsh-plugin'))
+    assert.ok(result.restored.includes('dshmarket'))
+    assert.ok(result.linked.includes('@twinsearth/w2m-dsh-plugin'))
+    assert.ok(result.linked.includes('@deepseek-ai/dsh-agentos-bundle'))
+    assert.ok(fs.existsSync(path.join(modules, '@twinsearth/ai-prison-dsh-plugin/package.json')))
+    assert.ok(fs.existsSync(path.join(modules, 'dshmarket/package.json')))
+    assert.ok(fs.existsSync(path.join(modules, '@twinsearth/w2m-dsh-plugin/package.json')))
+  } finally { fs.rmSync(root, { recursive: true, force: true }) }
+})
+
+test('2026-12-30: ensureForkPnpmConfig writes hoisted workspace, npmrc and modules manifest for fork', () => {
+  const root = tempRoot()
+  try {
+    const profile = path.join(root, 'profile')
+    const modules = path.join(profile, 'node_modules')
+    fs.mkdirSync(modules, { recursive: true })
+    const templateModules = path.join(root, 'template', 'node_modules')
+    fs.mkdirSync(templateModules, { recursive: true })
+    fs.writeFileSync(path.join(templateModules, '.modules.yaml'), JSON.stringify({
+      nodeLinker: 'hoisted', storeDir: path.join(root, 'store'), virtualStoreDir: path.join(templateModules, '.pnpm'), packageManager: 'pnpm@11.0.0',
+    }))
+    const result = _internals.ensureForkPnpmConfig(profile, { sourceModulesDirs: [templateModules] })
+    assert.equal(result.ok, true)
+    const ws = fs.readFileSync(path.join(profile, 'pnpm-workspace.yaml'), 'utf8')
+    assert.match(ws, /nodeLinker: hoisted/)
+    assert.match(ws, /autoInstallPeers: false/)
+    assert.match(fs.readFileSync(path.join(profile, '.npmrc'), 'utf8'), /store-dir=/)
+    const manifest = JSON.parse(fs.readFileSync(path.join(modules, '.modules.yaml'), 'utf8'))
+    assert.equal(manifest.virtualStoreDir, path.join(modules, '.pnpm'))
+    assert.equal(manifest.storeDir, path.join(root, 'store'))
+  } finally { fs.rmSync(root, { recursive: true, force: true }) }
+})
+
+test('2026-12-30: applyForkExperimentalSurface drops retired bundles, cleans official-exp rows and disables migrated ui-cua', () => {
+  const root = tempRoot()
+  try {
+    writePackage(root, '@deepseek-ai/dsh-base')
+    writePackage(root, '@deepseek-ai/dsh-timeline')
+    writePackage(root, '@twinsearth/fang-dsh-plugin')
+    const profile = writeProfile(root, [
+      '@deepseek-ai/dsh-base',
+      '@deepseek-ai/dsh-cua-bundle',
+      '@deepseek-ai/dsh-personalized-recommendations',
+      '@twinsearth/fang-dsh-plugin',
+    ])
+    writePatch(profile, [
+      { id: 'ui-chat', name: '@deepseek-ai/dsh-client-ui-chat', disabled: false },
+      { id: 'official-exp-cua', name: '@deepseek-ai/dsh-cua-bundle', disabled: false },
+      { id: 'official-exp-old', name: '@deepseek-ai/dsh-experimental-voice-input-bundle', disabled: false },
+      { id: 'ui-cua', name: '@deepseek-ai/dsh-cua', config: { enabled: true } },
+    ])
+    const result = _internals.applyForkExperimentalSurface(profile, { roots: [root], coreScope: '@deepseek-ai', dshVersion: '0.4.0-rc.2' })
+    assert.equal(result.ok, true)
+    const pkg = JSON.parse(fs.readFileSync(path.join(profile, 'package.json'), 'utf8'))
+    assert.ok(!pkg.dsh.profile.bundles.includes('@deepseek-ai/dsh-cua-bundle'))
+    assert.ok(!pkg.dsh.profile.bundles.includes('@deepseek-ai/dsh-personalized-recommendations'))
+    assert.ok(pkg.dsh.profile.bundles.includes('@deepseek-ai/dsh-timeline'))
+    const patch = JSON.parse(fs.readFileSync(path.join(profile, 'cordis.patch.yml'), 'utf8'))
+    assert.ok(patch.some((entry) => entry.id === 'ui-chat'))
+    assert.ok(patch.some((entry) => entry.name === '@deepseek-ai/dsh-timeline'))
+    assert.ok(!patch.some((entry) => entry.name === '@deepseek-ai/dsh-cua-bundle'))
+    assert.ok(!patch.some((entry) => entry.name === '@deepseek-ai/dsh-experimental-voice-input-bundle'))
+    const uiCua = patch.find((entry) => entry.id === 'ui-cua')
+    assert.equal(uiCua.config.enabled, false)
+  } finally { fs.rmSync(root, { recursive: true, force: true }) }
+})

@@ -1,3 +1,28 @@
+## v3.13.20（2026-12-30）
+**主题：适配官方 DSH v0.4.0-rc.2 与 TwinsEarth Harness 3.4.5 beta —— 修完 EB-46 七项现场故障（分身崩溃/缺权限模式/AI 监狱不可用/元主 Web 崩溃/pnpm 无匹配版本/cuaAccess 不可用/混合 patch 解析失败）**
+
+### 变更
+- **fork pnpm 配置自愈**（#1/#3/#5/#7）：`src/plugins/forker.mjs` 新增 `ensureForkPnpmConfig()`，stock 分身 spawn 在兼容归一化后写入 `pnpm-workspace.yaml`（`nodeLinker: hoisted`、`autoInstallPeers: false`、`storeDir`、`minimumReleaseAge: 0`）、`.npmrc` 与 `node_modules/.modules.yaml`；新增 `healIgnoredProfileModules()` 把 pnpm 11 移入 `node_modules/.ignored` 的镜像包移回原位，并从模板/母体补齐或链接缺失顶层包，阻止 `@twinsearth/w2m-dsh-plugin`、AI 监狱等被搬空后解析失败。
+- **模板/模块树完整同步**（#3/#4）：`src/plugins/orchestrator.mjs` 的 `syncProfileModulesFromMother()` 改为枚举母体 `node_modules` 全部顶层包（含 `@scope/*` 子包），补齐 `@twinsearth/dsh-fang-web-entry`、`@deepseek-ai/schemastery`、`js-yaml`、`argparse`、`undici` 等 hoisted 传递包，修元主 Web 打开缺包崩溃。
+- **官方实验 bundle 动态目录**（#2/#4/#6）：`src/lib/profile-compat.mjs` 新增 `readOfficialBundleCatalog()` / `officialExperimentalBundles()`，从已安装 `@deepseek-ai/dsh-official-bundles` 读取当前 `EXPERIMENTAL_BUNDLES`（18 个）与 `RETIRED_BUNDLES`，`stockCoreRoots()` 同时返回 `app.asar/dsh/node_modules` 与 `app.asar/node_modules`（补回 `dsh-agentos-bundle` 等，恢复分身 Web 的「智能体宇宙 OS」权限模式）；`essence.mjs`、`orchestrator.mjs`、`forker.mjs` 不再回灌退役 bundle，清理旧 `official-exp-*` 行，并在发现旧 `dsh-cua-bundle` 时把 `ui-cua.config.enabled=true` 还原为 `false`，避免缺 `dsh-cua-macos` helper 时 `cuaAccess` 不可用。
+- **混合 patch 解析**（#4）：`src/lib/rule-registry.mjs` 的 `parseYamlSubset` 支持 `- { ...多行 JSON... }` flow 序列项与块序列项混排，真实 `cordis.patch.yml` 解析不再 `errors>0/entries=0`。
+- 保留 v3.13.9 的 `DSH_PLATFORM_VERSION` 环境继承与发布包 `engines.dsh` 保留修复。
+- 版本钉：`package.json` → `3.13.20`、`package-lock.json`、`src/kernel/types.mjs`、`test/kernel.test.mjs`、`test/plugins-shape.test.mjs`、`test/role-extensions.test.mjs`、`test/install-docs.test.mjs`、`README.md`。
+- 文档：`docs/CHANGELOG.md`、`docs/ERROR-BOOK.md`（EB-46）、`docs/AUDIT-v3.13.20.md`、`docs/RELEASE-v3.13.20.md`。
+
+### 验证
+- 定向回归 217 项通过（`profile-compat` / `forker-profile-compat` / `official-essence` / `pnpm-store` / `staged-loading` / `yaml-folded-scalar` / `rule-config` / `essence` / `orchestrator` / `forker` / `core-ui-profile`）。
+- Electron asar 实测读取真实安装目录：`EXPERIMENTAL_BUNDLES=18`、`officialExperimentalBundles()` 返回 18 个实际可用包，retired 含 personalized/ralph/chat-import。
+- 真实 profile 克隆隔离启动（未写真实 profile）：元主克隆补齐缺失顶层包并清理退役实验行后启动无 `Cannot find package`/`failed to import`；fork 克隆 heal（还原 14、链接 8）+ pnpm config + experimental surface（18）+ compat（27 kept、0 dropped）后启动无 warning/failed import，`ai-prison`、`w2m`、`dsh-fang-web-entry` 均存在。
+- 全量测试、门禁、构建与三方发布记录见 `docs/AUDIT-v3.13.20.md` 与 `docs/RELEASE-v3.13.20.md`。
+
+### 边界
+- 不改真实 DSH profile、TOFUTURE 数据或其他仓库；不修改 DSH 宿主代码。
+- 真实 Harness 3.4.5 安装缺 `dsh-cua-macos` signed helper 时，CUA 功能本身不可用；本版只避免 Fang 再自动启用退役 `dsh-cua-bundle`。
+- 用户当次指定发布版本为 `3.13.20`；基线为已发布 npm 3.13.9（未发 GitHub）之上，合并 v3.13.9 提交与 EB-46 修复。
+
+---
+
 ## v3.13.9（2026-12-30）
 **主题：适配官方 DSH v0.4.0-rc.2 与 TwinsEarth Harness 3.4.5（修复分身 `fork-adapter-unavailable`）**
 

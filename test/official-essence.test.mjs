@@ -83,12 +83,16 @@ test('official essence: 推荐清单 install/enable 与实验性插件默认开�
     ],
   })
   assert.equal(repaired.ok, true)
-  assert.equal(repaired.experimental, 15)
+  assert.equal(repaired.experimental, 18)
   const merged = parsePatchEntries(fs.readFileSync(path.join(manager.mergedProfileDir(OFFICIAL_ESSENCE_ID), 'cordis.patch.yml'), 'utf8')).entries
   assert.ok(merged.some(entry => entry.name === '@deepseek-ai/dsh-experimental-forge-bundle' && entry.disabled !== true))
-  assert.ok(merged.some(entry => entry.name === '@deepseek-ai/dsh-personalized-recommendations' && entry.disabled !== true))
-  assert.ok(merged.some(entry => entry.name === '@deepseek-ai/dsh-cua-bundle' && entry.disabled !== true))
-  assert.ok(merged.some(entry => entry.name === '@deepseek-ai/dsh-deepseek-chat-import' && entry.disabled !== true))
+  assert.ok(merged.some(entry => entry.name === '@deepseek-ai/dsh-timeline' && entry.disabled !== true))
+  assert.ok(merged.some(entry => entry.name === '@deepseek-ai/dsh-office-frame-forwarding-bundle' && entry.disabled !== true))
+  // 2026-12-30: 退役 bundle 不再被注入（cua-bundle 会导致 ui-cua 被强制启用、cuaAccess unavailable）
+  assert.ok(!merged.some(entry => entry.name === '@deepseek-ai/dsh-cua-bundle'))
+  assert.ok(!merged.some(entry => entry.name === '@deepseek-ai/dsh-personalized-recommendations'))
+  assert.ok(!merged.some(entry => entry.name === '@deepseek-ai/dsh-deepseek-chat-import'))
+  assert.ok(!merged.some(entry => entry.name === '@deepseek-ai/dsh-experimental-ralph-bundle'))
   assert.ok(merged.some(entry => entry.name === 'dshmarket' && entry.disabled === true))
   assert.ok(merged.some(entry => entry.name === '@twinsearth/dsh-im2a-plugin' && entry.disabled === true))
   assert.ok(merged.some(entry => entry.name === '@openviking/dsh-memory-plugin' && entry.disabled !== true))

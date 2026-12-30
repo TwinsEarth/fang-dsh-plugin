@@ -202,6 +202,41 @@ export function parseYamlSubset(text) {
         }
         continue
       }
+      // 2026-12-30: DSH/Fang 写出的 cordis.patch.yml 常见 `- { ...JSON... }` 多行 flow 项；
+      // 以前 `- {` 被当成普通标量，整份 patch 解析失败，导致启动前清理/兼容归一化看不到任何行
+      // （甚至可能把原有 ui-theme/ui-chat/ai-prison 行全部覆盖丢失）。聚合同一项直到括号闭合。
+      if (rest.startsWith('{') || rest.startsWith('[')) {
+        const balanceOf = (text) => {
+          let depth = 0
+          let inSingle = false
+          let inDouble = false
+          for (let i = 0; i < text.length; i += 1) {
+            const ch = text[i]
+            if (ch === "'" && !inDouble) inSingle = !inSingle
+            else if (ch === '"' && !inSingle) inDouble = !inDouble
+            else if (!inSingle && !inDouble) {
+              if (ch === '{' || ch === '[') depth += 1
+              else if (ch === '}' || ch === ']') depth -= 1
+            }
+          }
+          return depth
+        }
+        let combined = rest
+        let depth = balanceOf(combined)
+        let nextIndex = index + 1
+        while (depth > 0 && nextIndex < tokens.length) {
+          combined += ` ${tokens[nextIndex].content}`
+          depth += balanceOf(tokens[nextIndex].content)
+          nextIndex += 1
+        }
+        if (depth === 0) {
+          try {
+            items.push(JSON.parse(combined))
+            index = nextIndex
+            continue
+          } catch { /* fall back to YAML flow scalar below */ }
+        }
+      }
       const inlineKey = /^([A-Za-z0-9_$.:-]+):(?:\s|$)/.exec(rest)
       if (inlineKey !== null) {
         const virtualIndent = indent + 2

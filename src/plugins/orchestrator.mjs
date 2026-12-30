@@ -58,6 +58,7 @@ import { MirrorManager } from '../lib/mirror.mjs'
 import { buildMirrorStatusResponse } from '../lib/mirror-etag.mjs'
 import { PreferencesStore } from '../lib/preferences.mjs'
 import { EssenceManager, OFFICIAL_ESSENCE_ID, OFFICIAL_EXPERIMENTAL_BUNDLES, NODE_COMPAT_BUNDLE, VIP_QUOTAS, ESSENCE_HARD_MAX, ESSENCE_QUOTA_DEFAULT, parsePatchEntries } from '../lib/essence.mjs'
+import { officialExperimentalBundles, RETIRED_OFFICIAL_BUNDLES } from '../lib/profile-compat.mjs'
 import { applyForkConfigLock, setProfileConfigReadonly } from '../lib/fork-config-lock.mjs'
 import { enforceCoreUiEntries } from '../lib/core-ui-plugins.mjs'
 import { ensureForkEmptySession, enforceForkSessionCap, summarizeForkSessions, sumForkSessionBytes, FORK_SESSION_MAX, FORK_SESSION_MIN } from '../lib/fork-sessions.mjs'
@@ -6481,17 +6482,21 @@ export function apply(ctx, config) {
     const officialPatch = parsePatchEntries(
       exists(path.join(officialMerged, 'cordis.patch.yml')) ? fs.readFileSync(path.join(officialMerged, 'cordis.patch.yml'), 'utf8') : '',
     ).entries
-    const experimentalNames = new Set([
-      ...OFFICIAL_EXPERIMENTAL_BUNDLES,
-      ...(Array.isArray(officialPkg?.dsh?.profile?.bundles) ? officialPkg.dsh.profile.bundles : []),
-      ...officialPatch.map((entry) => String(entry?.name ?? '')),
-    ].filter((name) => /^@deepseek-ai\/(dsh-experimental-|dsh-personalized|dsh-cua-|dsh-deepseek-chat-import)/.test(name)))
+    // 2026-12-30: derive the experimental surface from the installed official catalog
+    // instead of re-injecting retired bundles (dsh-cua-bundle made DSH enable ui-cua on
+    // installs without the CUA helper → cuaAccess unavailable; personalized/ralph/
+    // chat-import are retired and removed by DSH itself).
+    const liveOfficial = officialExperimentalBundles({ roots: [path.join(dir, 'node_modules')] })
+    const retired = new Set(RETIRED_OFFICIAL_BUNDLES)
+    const experimentalNames = new Set(liveOfficial)
     if (experimentalNames.size === 0) return { ok: true, skipped: 'official-has-no-experimental' }
     const pkg = readJson(pkgFile, null)
     if (!pkg) return { ok: false, error: 'profile-package-invalid' }
     pkg.dsh = pkg.dsh && typeof pkg.dsh === 'object' ? pkg.dsh : {}
     pkg.dsh.profile = pkg.dsh.profile && typeof pkg.dsh.profile === 'object' ? pkg.dsh.profile : {}
-    const bundles = Array.isArray(pkg.dsh.profile.bundles) ? [...pkg.dsh.profile.bundles] : []
+    const oldBundles = Array.isArray(pkg.dsh.profile.bundles) ? pkg.dsh.profile.bundles : []
+    const bundles = oldBundles.filter((name) => !retired.has(String(name))
+      && !(/^@deepseek-ai\/(dsh-experimental-|dsh-personalized|dsh-cua-|dsh-deepseek-chat-import)/.test(String(name)) && !experimentalNames.has(String(name))))
     let bundlesAdded = 0
     for (const name of experimentalNames) {
       if (bundles.includes(name)) continue
@@ -6504,7 +6509,22 @@ export function apply(ctx, config) {
     pkg.dsh.profile.bundles = bundles
     writeJsonAtomic(pkgFile, pkg)
     const parsed = parsePatchEntries(exists(patchFile) ? fs.readFileSync(patchFile, 'utf8') : '')
-    const entries = parsed.entries.filter((entry) => !experimentalNames.has(String(entry?.name ?? '')))
+    const hadCuaBundle = oldBundles.includes('@deepseek-ai/dsh-cua-bundle') || parsed.entries.some((entry) => String(entry?.name ?? '') === '@deepseek-ai/dsh-cua-bundle')
+    const entries = parsed.entries.filter((entry) => {
+      const id = String(entry?.id ?? '')
+      const name = String(entry?.name ?? '')
+      if (id.startsWith('official-exp-') || id.startsWith('fork-exp-')) return false
+      if (retired.has(name)) return false
+      if (/^@deepseek-ai\/(dsh-experimental-|dsh-personalized|dsh-cua-|dsh-deepseek-chat-import)/.test(name) && !experimentalNames.has(name)) return false
+      return !experimentalNames.has(name)
+    })
+    if (hadCuaBundle) {
+      for (const entry of entries) {
+        if (String(entry?.id ?? '') !== 'ui-cua') continue
+        if (String(entry?.name ?? '') && String(entry?.name) !== '@deepseek-ai/dsh-cua') continue
+        if (entry?.config?.enabled === true) entry.config = { ...entry.config, enabled: false }
+      }
+    }
     let rowsAdded = 0
     for (const name of experimentalNames) {
       const officialEntry = officialPatch.find((entry) => entry?.name === name)
@@ -6580,6 +6600,27 @@ export function apply(ctx, config) {
       ...Object.keys(pkg?.optionalDependencies ?? {}),
     ])
     const motherModules = path.join(String(motherProfileDir ?? ''), 'node_modules')
+    // 2026-12-30: hoisted pnpm trees place transitive dependencies and optionalDependencies
+    // (fang's @twinsearth/dsh-fang-web-entry, dshmarket's @deepseek-ai/schemastery, zod,
+    // ws, yaml ...) at the top level of the mother profile even though they are not direct
+    // keys in package.json. Copying only direct names left the merged/runtime profile
+    // without them: dshmarket/fang-web-entry failed to import and the meta-master Web
+    // crashed on open. Enumerate every visible top-level package entry instead.
+    try {
+      for (const entry of fs.readdirSync(motherModules)) {
+        if (!entry || entry.startsWith('.')) continue
+        if (entry.startsWith('@')) {
+          try {
+            for (const child of fs.readdirSync(path.join(motherModules, entry))) {
+              if (!child || child.startsWith('.')) continue
+              names.add(`${entry}/${child}`)
+            }
+          } catch { /* unreadable scope */ }
+        } else {
+          names.add(entry)
+        }
+      }
+    } catch { /* mother node_modules missing: keep manifest names */ }
     for (const name of names) {
       if (typeof name !== 'string' || !name || name.startsWith('@local/')) continue
       const target = path.join(String(profileDir), 'node_modules', ...name.split('/'))
