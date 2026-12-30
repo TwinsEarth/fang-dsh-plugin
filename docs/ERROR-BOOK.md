@@ -921,7 +921,7 @@ client half 不加载，侧栏与主面板整体不出现（见 `docs/CHANGELOG.
 3. 来源派生 stock 分身：`syncForkCoreMode` 使用来源 `merged/profile` 与来源 `node_modules`（`cleanTemplate:false`、`sourceDerived:true`、`disableForkSeed:true`）；`forker` 持久化 `sourceDerived`/`forkSeedDisabled`，spawn 跳过旧 forkSeed 与 `applyForkExperimentalSurface`，保留来源 patch 原始 id/config；`createTask`/`restoreTask` 跳过来源派生 stock 分身的 `applyOfficialExperimentalSurface`。
 4. 后续新增分身持久化字段或模板回放路径时，必须同时验证「来源派生分身配置/设置/模块版本 = 来源 merged」回归，不得只测临时新建模板分身。
 
-**状态**：已随 `v3.13.22` 三方发布（待发布记录更新）。未修改真实 MacBook Air profile/已安装插件。
+**状态**：已随 `v3.13.22` 三方发布（2026-12-30）：GitHub Release `v3.13.22`（tag → commit `fe7ff66`）、GitHub Packages `3.13.22` 与 npm `@twinsearth/fang-dsh-plugin@3.13.22`（latest，tarball sha256 `aaebf30250ef99246408ee4fc62a76da64a8eb706e0b773cb3d775bb5663738f`）均已上线；未修改真实 MacBook Air profile/已安装插件，需用户升级插件并重启后由打开分身流程自动触发修复同步。
 
 **教训**：只要分身会从来源元主派生，判定「来源是否变化」就必须以来源运行态最终物化的 merged profile 为准，而不是冻结镜像指纹；spawn 阶段的 seed/实验性兼容处理不得无条件覆盖来源配置。
 

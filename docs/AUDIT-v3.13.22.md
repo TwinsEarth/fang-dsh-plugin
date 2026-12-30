@@ -49,7 +49,9 @@
   - `test/official-essence.test.mjs` + `test/essence-crud.test.mjs` + `test/open-fork-preflight.test.mjs` + `test/forker-profile-compat.test.mjs` + `test/fork-config-lock.test.mjs` + `test/core-ui-profile.test.mjs` + `test/client-essence-locks.test.mjs` → 33/33 pass。
   - `test/orchestrator.test.mjs` 新增同步用例 → 1/1 pass。
 - 全量测试（vm，Node v22.24.0）：`npm test` → `tests 1766 / pass 1742 / fail 1 / skipped 13 / todo 10`（486.2s）；唯一 fail 为既有 `test/launcher-probe.test.mjs` 的 `pickHostExe` Windows 路径用例在 Linux 上的平台性失败，非本轮回归。
-- 门禁与构建：见 `docs/RELEASE-v3.13.22.md`。
+- main-city 门禁（vm）：`source` / `workflows` 均 `GREEN / blockers=0 / warnings=0 / grade=A`；`--target publish`（`--tag v3.13.22 --npm-latest 3.13.21`）通过。
+- 构建（vm）：`node tools/release/build.mjs --skip-preflight` → package smoke / crash-safety / allow-list / main-city package 四项 PASS；产出 `dist/dsh-fang-3.13.22.tgz`（1,891,984 B，223 entries，sha256 `aaebf30250ef99246408ee4fc62a76da64a8eb706e0b773cb3d775bb5663738f`）。
+- 三方发布校验（GitHub Release / GitHub Packages / npm）记录见 `docs/RELEASE-v3.13.22.md`。
 
 ## 已知边界
 
